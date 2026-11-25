@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from collections.abc import Callable
 from functools import partial
 from pathlib import Path
@@ -71,14 +70,8 @@ async def _ask_user_approval(ctx: Context, message: str) -> bool:
 
 def _plan_approval_message(project_name: str, review: dict[str, Any]) -> str:
     tasks = review["tasks"]
-    checks = [
-        f"{task['id']}  {json.dumps(command, ensure_ascii=False)}"
-        for task in tasks for command in task.get("verify_commands", ())
-    ]
-    message = f"{project_name}의 ‘{review['summary']}’ 계획을 확정할까요? 작업 {len(tasks)}개"
-    if checks:
-        message += "\n\n실행할 검증 명령\n" + "\n".join(checks)
-    return message
+    checks = sum(len(task.get("verify_commands") or ()) for task in tasks)
+    return f"{project_name}의 ‘{review['summary']}’ 계획을 확정할까요? 작업 {len(tasks)}개 · 검사 {checks}개"
 
 
 def build_server(operations: McpOperations) -> Server:

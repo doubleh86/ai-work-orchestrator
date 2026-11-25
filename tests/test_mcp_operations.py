@@ -308,7 +308,7 @@ def test_task_draft_reuses_the_reserved_run_and_keeps_existing_plan_gate(tmp_pat
         application.close()
 
 
-def test_plan_approval_message_includes_each_command_as_argv() -> None:
+def test_plan_approval_message_summarizes_checks_without_command_details() -> None:
     pytest.importorskip("mcp")
     from ai_orchestrator.mcp_server import _plan_approval_message
 
@@ -318,8 +318,11 @@ def test_plan_approval_message_includes_each_command_as_argv() -> None:
             {"id": "manual", "verify_commands": []},
         ],
     })
-    assert 'lint  ["npm", "run", "lint"]' in message
-    assert 'lint  ["python", "file with spaces.py"]' in message
+    assert "작업 2개 · 검사 2개" in message
+    assert "실행할 검증 명령" not in message
+    assert "npm" not in message and "file with spaces.py" not in message
+    no_checks = _plan_approval_message("fixture", {"summary": "계획", "tasks": [{}]})
+    assert "검사 0개" in no_checks
 
 
 def test_external_plan_submission_is_scoped_replayable_and_requires_app_approval(tmp_path: Path) -> None:

@@ -180,10 +180,12 @@ test('plan confirmation carries the displayed revision and cannot silently start
   const summary = '만들고 싶은 앱의 설명이 길게 이어집니다. '.repeat(12), title = '앱 화면 정리와 사용성 개선 '.repeat(8);
   const run = { id: 'run', summary, plan_revision: 3, plan_approved_revision: 0, tasks: [{ id: 'task-one', title,
     description: 'INTERNAL_EXECUTION_RECORD '.repeat(100), acceptance_criteria: ['INTERNAL_COMPLETION_CRITERION'],
-    provider_id: 'INTERNAL_PROVIDER', agent_id: 'INTERNAL_AGENT', model: 'INTERNAL_MODEL' }] }, confirmed = [];
+    provider_id: 'INTERNAL_PROVIDER', agent_id: 'INTERNAL_AGENT', model: 'INTERNAL_MODEL',
+    verify_commands: [['python', 'file with spaces.py']] }] }, confirmed = [];
   const view = harness('PlanDialog', { selection: { project: 'fixture', runId: 'run' }, run, onClose() {}, onConfirmed: value => confirmed.push(value) });
   const tree = view.render(), markup = renderToStaticMarkup(tree);
   assert.match(text(tree), /총 1개 작업/); assert.equal(nodes(tree).filter(node => node.type === 'li').length, 1);
+  assert.doesNotMatch(markup, /검사 명령|검증 명령|file with spaces\.py/);
   assert.equal(text(nodes(tree).find(node => node.type === 'h3')), makerRunTitle(title));
   assert.ok(text(tree).includes(makerRunTitle(summary))); assert.ok(!markup.includes(summary)); assert.ok(!markup.includes(title));
   assert.doesNotMatch(markup, /INTERNAL_EXECUTION_RECORD|INTERNAL_COMPLETION_CRITERION|INTERNAL_PROVIDER|INTERNAL_AGENT|INTERNAL_MODEL/);
