@@ -42,6 +42,8 @@ class PlanningLifecycle:
     sdk: Callable[[], CodexSdkManager | None]
 
     def apply_plan(self, state: RunState, plan: Plan) -> RunState:
+        if state.production_policy:
+            state.production_policy.check_tasks(plan.tasks)
         self.content().apply(state, plan)
         self.profiles.pin_automatic(state)
         state.revise_plan()
@@ -71,6 +73,8 @@ class PlanningLifecycle:
         try:
             prepared = changes.prepare(state, snapshot.tasks, apply_request=apply_request, prepared_plan=prepared_plan)
             plan, merged_plan = prepared.plan, prepared.merged_plan
+            if state.production_policy:
+                state.production_policy.check_tasks(merged_plan.tasks)
             state.tasks = merged_plan.tasks
             prepared_task_ids = merged_plan.prepared_task_ids
             if state.stage == Stage.READY_TO_MERGE and any(task.status == TaskStatus.PENDING for task in state.tasks):

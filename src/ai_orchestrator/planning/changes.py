@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Callable, Protocol, Sequence
 
 from ..config import AgentConfig, RoutingConfig
@@ -57,6 +57,9 @@ class PlanDraftValidator:
             plan = parse_structured_plan(
                 f"{PLAN_MARKER} " + json.dumps(payload, ensure_ascii=False, separators=(",", ":")), require_korean_questions=True
             )
+            routing = self.read_routing()
+            if state.production_policy and state.production_policy.workflow:
+                routing = replace(routing, review_required=True)
             validate_user_checks(plan.tasks, state.user_check_plan)
             if execution_agents is None:
                 execution_agents = self.read_execution_agents()
@@ -91,7 +94,7 @@ class PlanDraftValidator:
             assign_plan_agents(
                 assignable_plan,
                 self.read_agents(),
-                self.read_routing(),
+                routing,
                 execution_agent_ids={agent.id for agent in execution_agents},
                 additional_models={"nvidia": self.registered_models()},
                 effort_mode=initial_effort_mode or self.selected_mode(state.id),
@@ -118,7 +121,7 @@ class PlanDraftValidator:
                 if task.profile_source == ProfileSource.MANUAL:
                     task.effort_baseline_reasoning = None
                     task.model_selection_reason = ""
-                if previous is not None and previous.reviewer_agent_id and not self.read_routing().review_required:
+                if previous is not None and previous.reviewer_agent_id and not routing.review_required:
                     reviewer = self.available_agent(previous.reviewer_agent_id, "review")
                     if not self.reviewer_compatible(task, reviewer, policy_added=previous.review_policy_added):
                         raise PipelineError(f"reviewer must use a different provider for task {task.id}")
@@ -129,6 +132,8 @@ class PlanDraftValidator:
                     task.reviewer_model = reviewer.model
                     task.review_policy_added = previous.review_policy_added
                     task.review_status = ReviewStatus.PENDING
+            if state.production_policy and state.production_policy.plan_digest:
+                state.production_policy.check_tasks(plan.tasks)
         except PlanningError as exc:
             raise PipelineError(f"invalid task plan: {exc}") from exc
         if not state.summary.strip():

@@ -82,6 +82,8 @@ class RecoveryWorkflow:
             remaining("다른 그룹 결과 조회")
             if source.id == state.id or Path(source.repo_path).resolve() != self.repo.resolve():
                 continue
+            if source.production_policy and source.production_policy.comparison_id:
+                continue
             if source.active_step or any(
                 task.active_action or task.status in {TaskStatus.RUNNING, TaskStatus.REVIEWING, TaskStatus.REVISING} for task in source.tasks
             ):

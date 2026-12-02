@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import re
 import uuid
-from dataclasses import replace, dataclass
+from dataclasses import asdict, replace, dataclass
 from pathlib import Path
 from typing import Callable, ContextManager, Sequence, Protocol
 from .planning_routing import PlanningMessageRouter
@@ -47,6 +47,7 @@ from ..planning.preview_apply import PlanningPreviewApplication
 from ..planning.profiles import PlanningProfiles
 from ..planning.source_indexes import PlanningSourceIndexes
 from ..repository_maturity import inspect_repository_maturity
+from ..production_policy import ProductionPolicy, contract_digest
 from ..run_queries import user_checks
 
 
@@ -119,12 +120,15 @@ class PlanningCommands:
     def submit_external_plan(
         self, run_id: str, *, expected_base_commit: str, summary: str, requirements: str,
         task_drafts: list[dict[str, object]], server_work: bool = False, user_checks: tuple[UserCheck, ...] = (),
+        production_policy: ProductionPolicy | None = None,
     ) -> RunState:
         """Validate and persist a plan supplied by a client without running Planning AI."""
         summary, requirements, submission_digest = external_plan_input(
             run_id, expected_base_commit=expected_base_commit, summary=summary, requirements=requirements,
             task_drafts=task_drafts, server_work=server_work, user_checks=user_checks,
         )
+        if production_policy:
+            submission_digest = contract_digest([submission_digest, asdict(production_policy)])
         with self.records.chat_lock(run_id, "submit-external-plan"):
             if self.records.state_path(run_id).is_file():
                 saved = self.records.load(run_id)
@@ -138,6 +142,7 @@ class PlanningCommands:
                 submission_digest=submission_digest, server_work=server_work, user_checks=user_checks,
                 main_branch=self.main_branch, workspace_location=self.workspace_location,
             )
+            state.production_policy = production_policy
             plan = self.draft_validator().validate(
                 state, task_drafts, initial_effort_mode=EffortMode.BALANCED,
                 execution_agents=tuple(agent for agent in self.configured_agents() if not agent.manual_only),
@@ -147,6 +152,8 @@ class PlanningCommands:
             state.begin_step(RunStep.PLANNING)
             state.transition(Stage.REVIEWED, "external plan contract validated")
             state.tasks = plan.tasks
+            if production_policy:
+                state.production_policy = production_policy.freeze(state.tasks)
             state.refresh_task_readiness()
             state.revise_plan()
             snapshot = self.records.run_dir(run_id) / "planning-document.md"
@@ -544,11 +551,15 @@ class PlanningCommands:
             raise PipelineError("no tasks selected for exclusion")
         with self.records.run_lock(run_id, "exclude-tasks"):
             state = self.lookup.at(run_id, {Stage.PLANNED})
+            if state.production_policy:
+                raise PipelineError("워크플로 또는 비교 계획의 Task는 제외할 수 없습니다. 새 계획을 제출해 주세요.")
             return self.exclusion().exclude_locked(state, selected_ids)
 
     def update_plan(self, run_id: str, task_drafts: list[dict[str, object]], *, expected_revision: int | None = None) -> RunState:
         with self.records.run_lock(run_id, "update-plan"):
             state = self.lookup.at(run_id, {Stage.PLANNED})
+            if state.production_policy:
+                raise PipelineError("워크플로 또는 비교 계획을 변경하려면 새 계획을 제출해 주세요.")
             if expected_revision is not None and state.plan_revision != expected_revision:
                 raise PipelineError("편집하려던 계획이 변경됐습니다. 최신 계획을 다시 확인해 주세요.")
             protected_bootstrap = protected_greenfield_bootstrap(state)
@@ -586,6 +597,8 @@ class PlanningCommands:
                 expected_revision=expected_revision,
                 expected_bootstrap_digest=expected_bootstrap_digest,
             )
+            if state.production_policy:
+                state.production_policy.check_tasks(state.tasks)
             state.approve_plan()
             self.files.write_result(state, plan)
             state.add_event("planning", f"task plan revision {state.plan_revision} confirmed")

@@ -284,6 +284,10 @@ class ExecutionFlow:
         model_overrides: dict[str, str] | None = None,
         reasoning_effort_overrides: dict[str, str] | None = None,
     ) -> RunState:
+        if state.production_policy:
+            if manual or excluded_task_ids:
+                raise PipelineError("워크플로와 비교 후보는 승인된 검증을 포함한 AI 실행만 지원합니다.")
+            state.production_policy.check_tasks(state.tasks)
         self.ensure_verification(state)
         if state.stage == Stage.PLANNED:
             self.policy.require_confirmed_plan(state)

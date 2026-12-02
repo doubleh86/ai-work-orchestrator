@@ -32,6 +32,7 @@ from ..models import RunState, RunStep, Stage, utc_now
 from ..persistence.execution_records import VerificationFlowRecords
 from ..persistence.run_lookup import RunLookup
 from ..planning.lifecycle import PlanningLifecycle
+from ..production_policy import require_production_evidence
 
 
 @dataclass
@@ -113,6 +114,11 @@ class VerificationFlow:
         )
         if state.integration_user_checks_pending():
             raise PipelineError("통합에 필요한 사용자 확인을 먼저 통과로 기록해 주세요.")
+        require_production_evidence(state)
+        if state.production_policy and state.production_policy.comparison_id:
+            current_main = self.read_git().branch_head(state.main_branch, non_interactive=True, timeout_seconds=LOCAL_GIT_TIMEOUT_SECONDS)
+            if current_main != state.base_commit:
+                raise PipelineError("비교 기준 이후 Main이 바뀌었습니다. 새 기준에서 두 후보를 다시 비교해 주세요.")
         self.ensure_verification(state)
         if state.stage == Stage.FAILED:
             if state.failed_step != RunStep.VERIFY:
@@ -152,9 +158,8 @@ class VerificationFlow:
 
 
     def integration_verification_command_selection(self, state: RunState) -> tuple[tuple[tuple[str, ...], ...], tuple[tuple[str, ...], ...]]:
-        return integration_verification_command_selection(
-            state, self.execution_settings().verify_commands, managed_command=is_orchestrator_managed_verification_command,
-        )
+        commands = state.production_policy.verify_commands if state.production_policy else self.execution_settings().verify_commands
+        return integration_verification_command_selection(state, commands, managed_command=is_orchestrator_managed_verification_command)
 
 
     def record_verification_failure(

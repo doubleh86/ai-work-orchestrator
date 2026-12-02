@@ -74,6 +74,10 @@ React는 화면과 입력, Electron main은 창·트레이·파일 선택·OS �
 사용하고 CLI는 같은 패키지의 `create_pipeline`으로 실행기를 구성한다.
 `desktop_rpc.DesktopApplication`과 `RpcError`는 공용 클래스/오류의 호환 별칭으로 유지한다.
 
+`application.production`은 호스트의 해결 방법 버전, 기존 Run 두 개를 묶은 비교 기록, 후보 선택을
+관리한다. Run에는 `production_policy`가 승인된 작업과 검증 명령을 기록한다. Pipeline이 재현 완료
+근거와 선택된 검증 커밋을 확인하며, MCP와 데스크톱은 기존 실행·Git 승인 경계를 사용한다.
+
 `application.summaries.ProjectSummaryQueries`는 프로젝트 상태 요약의 worker 4개·종류별 미완료
 Future 캐시·잠금·5초 대기와 종료 시 대기 작업 취소를 소유한다. 프로젝트 이름 선택과 실제
 Pipeline 조회는 공용 앱의 좁은 callback을 사용한다. 프로젝트별 오류·조회 종류별 캐시와 정렬을

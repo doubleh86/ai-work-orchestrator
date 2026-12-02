@@ -203,6 +203,12 @@ test('project selection prefers active work and prompt contains helper, paths an
   assert.ok(prompt.includes(JSON.stringify({ command: guide.command, args: guide.args }, null, 2)));
   assert.match(prompt, /mcp-register/); assert.match(prompt, /여러 작업 AI·모델·계정 설정은 그대로 유지/);
   assert.match(prompt, /submit_plan/); assert.match(prompt, /제작 준비 알림/); assert.match(prompt, /로컬 설정을 수정할 도구가 없으면/);
+  assert.match(prompt, /저장을 눌러도 목록에 안 나와요/);
+  assert.match(prompt, /submit_workflow_plan에서 기본 해결 방법/);
+  assert.match(prompt, /해결된 걸 확인했고 .*이 해결 방법을 저장해 두고 다음에도 사용할까요\?/u);
+  assert.match(prompt, /이미 저장된 순서면 다시 묻지 마/);
+  assert.match(prompt, /내가 동의하거나 직접 저장을 요청하면/);
+  assert.match(prompt, /해결 방법을 저장했어요/);
   assert.match(prompt, /접수 결과만 짧게 알려주고 바로 답변을 끝내/);
   assert.match(prompt, /오케스트레이터 UI와 알림/); assert.match(prompt, /반복 조회하지 마/);
   assert.match(prompt, /접수를 실제 작업 시작이나 완료로 표현하지 마/);

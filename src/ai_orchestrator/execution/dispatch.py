@@ -10,6 +10,7 @@ from ..errors import PipelineError
 from ..git_contracts import GitError
 from ..models import DirectionChangeStatus, RunState, RunStep, TaskAction, TaskStatus, WorkTask
 from ..persistence.errors import RunLockedError
+from ..production_policy import require_task_evidence
 
 
 @dataclass(frozen=True, slots=True)
@@ -119,6 +120,16 @@ class TaskDispatcher:
                     return paused
                 self.apply_queued_profiles(state)
                 self.apply_quota_fallbacks(state, ready)
+                if state.production_policy:
+                    try:
+                        state.production_policy.check_tasks(state.tasks)
+                        if state.production_policy.workflow and any(task.id == "fix" for task in ready):
+                            reproduce = next(task for task in state.tasks if task.id == "reproduce")
+                            require_task_evidence(reproduce, require_review=True)
+                    except PipelineError as exc:
+                        state.fail_step(RunStep.AGENT_EXECUTION, str(exc))
+                        self.records.save_state(state)
+                        raise
                 for task in ready:
                     task.status = TaskStatus.RUNNING
                     task.update_progress("preparing_task", "선행 결과와 Git·실행 환경을 확인하고 있습니다.")

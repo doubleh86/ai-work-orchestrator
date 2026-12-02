@@ -4,6 +4,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from ..code_style import CodeStyleSnapshot
+from ..production_policy import ProductionPolicy
 from .codec import (
     decode_run_state_fields,
     decode_run_summary_fields,
@@ -135,6 +136,7 @@ class RunState:
     verification_repair_main_head: str = ""
     verification_repair_task_heads: dict[str, str] = field(default_factory=dict)
     external_plan_digest: str = ""
+    production_policy: ProductionPolicy | None = None
     user_check_plan: list[UserCheck] = field(default_factory=list)
     user_check_results: dict[str, list[UserCheckResult]] = field(default_factory=dict)
 
@@ -319,6 +321,8 @@ class RunState:
 
     def to_dict(self) -> dict[str, Any]:
         payload = asdict(self)
+        if self.production_policy is None:
+            del payload["production_policy"]
         payload["code_style_snapshot"] = self.code_style_snapshot.to_dict() if self.code_style_snapshot else None
         payload["tech_stack_confirmation_allowed"] = self.tech_stack_confirmation_allowed()
         return payload

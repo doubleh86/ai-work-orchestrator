@@ -91,6 +91,8 @@ class TaskProfileValidator:
         self, state: RunState, task: WorkTask, agent_id: str, model: str, reasoning_effort: str
     ) -> WorkTask:
         agent = self.available_agent(normalize_agent_id(agent_id), "execute")
+        if state.production_policy:
+            state.production_policy.check_provider(agent.provider_id)
         if not self.is_selectable(agent, "execute"):
             raise PipelineError("선택한 실행 AI를 현재 사용할 수 없습니다. AI 연결을 확인해 주세요.")
         if not (set(task.capabilities) & set(agent.capabilities) or "general" in agent.capabilities):

@@ -136,7 +136,9 @@ class ExecutionProfiles:
         if any(not agent_id for agent_id in normalized.values()):
             raise PipelineError("task provider override must not be empty")
         for agent_id in normalized.values():
-            self.availability.require(agent_id, "execute")
+            agent = self.availability.require(agent_id, "execute")
+            if state.production_policy:
+                state.production_policy.check_provider(agent.provider_id)
         try:
             assign_task_agent_overrides(
                 state.tasks,
@@ -148,6 +150,8 @@ class ExecutionProfiles:
             )
         except PlanningError as exc:
             raise PipelineError(str(exc)) from exc
+        if state.production_policy:
+            state.production_policy.check_tasks(state.tasks)
         for task in state.tasks:
             if task.reviewer_agent_id:
                 self.availability.require(task.reviewer_agent_id, "review")

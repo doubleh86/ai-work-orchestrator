@@ -351,6 +351,14 @@ class McpOperations:
     def planning_context(self, project_name: str) -> dict[str, Any]:
         project = self.registry.get(project_name)
         context = self.application.external_planning_context(project)
+        if self.allow_control:
+            revision = self.application.workflows.default_repair()
+            context["reported_problem_workflow"] = {
+                "submit_tool": "submit_workflow_plan",
+                "reference": revision.reference,
+                "reproduce": revision.reproduce,
+                "fix": revision.fix,
+            }
         return {"host": self.host, "project": self._project_summary(project), **context}
 
     def submit_plan(
@@ -386,8 +394,44 @@ class McpOperations:
                   "tasks": [{key: task.get(key) for key in fields} for task in state["tasks"]],
                   "user_checks": [{key: value for key, value in check.items() if key != "note"}
                                   for check in state.get("planned_user_checks", [])]}
+        if state.get("production_policy"):
+            review["production_policy"] = state["production_policy"]
         review["review_id"] = _digest(json.dumps(review, ensure_ascii=False, sort_keys=True))
         return review
+
+    def workflows(self) -> list[dict[str, object]]:
+        return self.application.workflows.list()
+
+    def save_workflow(self, name: str, version: int, reproduce: str, fix: str) -> dict[str, object]:
+        self._require_control()
+        result = self.application.save_workflow(name, version, reproduce, fix)
+        return {**result, "user_message": "해결 방법을 저장했어요."}
+
+    def submit_workflow_plan(
+        self, project_name: str, name: str | None, version: int | None, request_id: str, base: str, title: str, requirements: str,
+        reproduce: dict[str, object], fix: dict[str, object],
+    ) -> dict[str, object]:
+        self._require_control()
+        state = self.application.submit_workflow_plan(project_name, name, version, request_id, base, title, requirements, reproduce, fix)
+        workflow = state.production_policy.workflow if state.production_policy else None
+        if workflow is None:
+            raise RuntimeError("제출한 계획에서 저장된 수정 절차를 확인할 수 없습니다.")
+        return {**self._run_result(project_name, state), "workflow": workflow.reference, "approval_required": not state.plan_is_approved}
+
+    def submit_comparison(
+        self, project_name: str, comparison_id: str, base: str, title: str, requirements: str, task: dict[str, object],
+    ) -> dict[str, object]:
+        self._require_control()
+        return self.application.submit_comparison(project_name, comparison_id, base, title, requirements, task)
+
+    def comparison(self, project_name: str, comparison_id: str) -> dict[str, object]:
+        return self.application.comparison(project_name, comparison_id)
+
+    def select_comparison(
+        self, project_name: str, comparison_id: str, provider: str, review_id: str, *, approved: bool = False,
+    ) -> dict[str, object]:
+        self._require_control()
+        return self.application.select_comparison(project_name, comparison_id, provider, review_id, approved=approved)
 
     def _require_control(self) -> None:
         if not self.allow_control:

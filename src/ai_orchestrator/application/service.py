@@ -17,12 +17,14 @@ from ..git import (
 )
 from ..models import RunState, Stage, UserCheck
 from ..pipeline import Pipeline, PipelineError
+from ..production_policy import WorkflowRevision
 from ..registry import ProjectRegistry, RegisteredProject, RegistryError
 from ..worker_mcp import WorkerMcpServer
 from .errors import ApplicationError
 from .runtime import create_pipeline
 from .views import expanded_provider_choices, planning_index_view, run_state_view
 from .planning_indexes import PreparedPlanningIndexes
+from .production import ProductionRuns, WorkflowLibrary
 from .project_settings import ProjectSettingsService, registered_project_config
 from .summaries import ProjectSummaryQueries
 
@@ -30,6 +32,7 @@ from .summaries import ProjectSummaryQueries
 class OrchestratorApplication:
     def __init__(self, registry: ProjectRegistry, *, codex_sdk: CodexSdkManager | None = None):
         self.registry = registry
+        self.workflows = WorkflowLibrary(registry.path.parent)
         self.codex_sdk = codex_sdk or CodexSdkManager()
         self._planning_indexes = PreparedPlanningIndexes()
         self._summary_queries = ProjectSummaryQueries(self._summary_project_names)
@@ -455,6 +458,31 @@ class OrchestratorApplication:
 
     def external_planning_context(self, project: RegisteredProject) -> dict[str, object]:
         return self._pipeline(project.name, expected_project=project).external_planning_context()
+
+    def submit_workflow_plan(
+        self, project_name: str, name: str | None, version: int | None, request_id: str, base: str, title: str, requirements: str,
+        reproduce: dict[str, object], fix: dict[str, object],
+    ) -> RunState:
+        if (name is None) != (version is None):
+            raise PipelineError("특정 절차를 지정하려면 이름과 버전을 함께 보내 주세요.")
+        revision = self.workflows.get(name, version) if name is not None and version is not None else self.workflows.default_repair
+        return ProductionRuns(self._pipeline(project_name)).submit_workflow(revision, request_id, base, title, requirements, reproduce, fix)
+
+    def save_workflow(self, name: str, version: int, reproduce: str, fix: str) -> dict[str, object]:
+        return self.workflows.save(WorkflowRevision(name, version, reproduce, fix))
+
+    def submit_comparison(
+        self, project_name: str, comparison_id: str, base: str, title: str, requirements: str, task: dict[str, object],
+    ) -> dict[str, object]:
+        return ProductionRuns(self._pipeline(project_name)).submit_comparison(comparison_id, base, title, requirements, task)
+
+    def comparison(self, project_name: str, comparison_id: str) -> dict[str, object]:
+        return ProductionRuns(self._pipeline(project_name)).comparison(comparison_id)
+
+    def select_comparison(
+        self, project_name: str, comparison_id: str, provider: str, review_id: str, *, approved: bool = False,
+    ) -> dict[str, object]:
+        return ProductionRuns(self._pipeline(project_name)).select(comparison_id, provider, review_id, approved=approved)
 
     def submit_external_plan(
         self, project: RegisteredProject, run_id: str, *, expected_base_commit: str, summary: str, requirements: str,

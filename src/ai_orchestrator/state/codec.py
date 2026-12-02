@@ -4,6 +4,7 @@ from typing import Any
 
 from ..code_style import CodeStyleSnapshot, CodeStyleTaskEvidence
 from ..progress import ProgressObservation
+from ..production_policy import ProductionPolicy
 from .common import (
     ArchiveCleanupStatus,
     ConflictResolutionStatus,
@@ -247,6 +248,7 @@ def decode_run_state_fields(raw: dict[str, Any]) -> dict[str, Any]:
         planning_mode=PlanningMode(raw.get("planning_mode", PlanningMode.AUTO.value)),
         planning_request=raw.get("planning_request", ""),
         external_plan_digest=str(raw.get("external_plan_digest") or ""),
+        production_policy=ProductionPolicy.from_dict(raw["production_policy"]) if raw.get("production_policy") is not None else None,
         user_check_plan=[UserCheck(
             id=item["id"], title=item["title"], instructions=item["instructions"],
             acceptance_criteria=tuple(item["acceptance_criteria"]), after_task_id=item.get("after_task_id", ""),

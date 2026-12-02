@@ -51,6 +51,14 @@ class IntegrationInspector:
                 IntegrationStatus.NOT_READY, "통합에 필요한 사용자 확인이 남았습니다.", "user_checks_pending", False, False, **common,
             )
         pending_main_push = self.main_push_recovery_source(state) if remote_configured else None
+        policy = state.production_policy
+        if state.stage in {Stage.VERIFIED, Stage.WORK_BRANCH_PUSHED} and policy and policy.comparison_id and (
+            not policy.selected_commit or policy.selected_commit != state.verified_integration_head
+        ):
+            return IntegrationControl(
+                IntegrationStatus.NOT_READY, "관제 AI에서 비교 결과를 확인하고 후보를 선택해 주세요.",
+                "comparison_selection_required", False, False, **common,
+            )
         if state.stage in {Stage.MERGED, Stage.PUSHED, Stage.DEPLOYED} and pending_main_push is None:
             reason = "검증한 작업 결과를 Main에 반영했습니다."
             if state.stage == Stage.MERGED and not remote_configured:

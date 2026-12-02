@@ -38,6 +38,7 @@ from ..persistence.integration_records import IntegrationCommandsRecords
 from ..persistence.run_lookup import RunLookup
 from ..planning.apply_requests import normalize_planning_apply_request_id
 from ..planning.lifecycle import PlanningLifecycle
+from ..production_policy import require_production_delivery
 from ..queries.control import RunControlQueries
 
 
@@ -156,6 +157,7 @@ class IntegrationCommands:
                 state = self.records.load(run_id)
                 if self.main.completed_operation_replay(state, "merge", request_id, review_id=review_id):
                     return state
+                require_production_delivery(state)
                 if review_id:
                     integration = self.controls.integration_control(state, RunLockStatus(run_id, RunLockState.UNLOCKED))
                     if self.main.main_apply_review(state, integration)["review_id"] != review_id:
@@ -411,6 +413,7 @@ class IntegrationCommands:
             raise ApprovalRequired("push requires --approve")
         with self.records.project_git_lock("push"), self.records.lock(run_id, "push"):
             state = self.records.load(run_id)
+            require_production_delivery(state)
             if not self.read_git().remote_configured(self.project_settings().remote):
                 raise PipelineError("remote repository is not configured; local Main apply is available without Push")
             if self.main.completed_operation_replay(state, "push", request_id):

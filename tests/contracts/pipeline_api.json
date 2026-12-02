@@ -400,7 +400,7 @@
     },
     "submit_external_plan": {
       "binding": "instance",
-      "signature": "(self, run_id: 'str', *, expected_base_commit: 'str', summary: 'str', requirements: 'str', task_drafts: 'list[dict[str, object]]', server_work: 'bool' = False, user_checks: 'tuple[UserCheck, ...]' = ()) -> 'RunState'"
+      "signature": "(self, run_id: 'str', *, expected_base_commit: 'str', summary: 'str', requirements: 'str', task_drafts: 'list[dict[str, object]]', server_work: 'bool' = False, user_checks: 'tuple[UserCheck, ...]' = (), production_policy: 'ProductionPolicy | None' = None) -> 'RunState'"
     },
     "task_failure_message": {
       "binding": "instance",

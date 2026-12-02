@@ -82,6 +82,7 @@ from .nvidia_agent import NVIDIA_SETUP as NVIDIA_SETUP, nvidia_command as nvidia
 from .orchestration.providers import ProviderQueries
 from .orchestration.queries import RunQueries, TASK_LOG_DISPLAY_LIMIT_BYTES as TASK_LOG_DISPLAY_LIMIT_BYTES
 from .pipeline_bootstrap import build_pipeline_runtime
+from .production_policy import ProductionPolicy
 from .planner import (
     select_agent_for_provider as select_agent_for_provider,
     validate_user_checks as validate_user_checks,
@@ -250,6 +251,7 @@ class Pipeline:
     def submit_external_plan(
         self, run_id: str, *, expected_base_commit: str, summary: str, requirements: str,
         task_drafts: list[dict[str, object]], server_work: bool = False, user_checks: tuple[UserCheck, ...] = (),
+        production_policy: ProductionPolicy | None = None,
     ) -> RunState:
         return self._common_runtime.planning.submit_external_plan(
             run_id,
@@ -259,6 +261,7 @@ class Pipeline:
             task_drafts=task_drafts,
             server_work=server_work,
             user_checks=user_checks,
+            production_policy=production_policy,
         )
 
     def start(
