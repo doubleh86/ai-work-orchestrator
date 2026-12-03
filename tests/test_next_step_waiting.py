@@ -227,7 +227,7 @@ def test_desktop_status_exposes_current_waiting_evidence_without_running_or_rewr
     pipeline, state = fixture(tmp_path)
     instruction(pipeline, state)
     saved = pipeline.store.state_path(state.id).read_bytes()
-    app = DesktopApplication(Mock(), codex_sdk=Mock())
+    app = DesktopApplication(Mock(path=tmp_path / "projects.json"), codex_sdk=Mock())
     with patch.object(app, "_pipeline", return_value=pipeline), patch.object(pipeline._common_runtime.execution.flow, 'execute') as execute:
         result = app.status("project", state.id)
     assert result["waiting_prompt"]["action"] == "retry"

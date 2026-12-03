@@ -453,6 +453,32 @@ test('project registration requires readiness and retains native approval cancel
   assert.equal(view.calls.some(call => call.method === 'projects.add'), false); view.unmount();
 });
 
+test('project registration can recheck the same folder after Git becomes available', async () => {
+  const view = harness('RegisterProject', { onClose() {}, async onAdded() {} }, { source: 'MakerProjects' });
+  const repo = 'C:\\fixture';
+  button(view.render(), '폴더 선택').props.onClick();
+  view.calls[0].resolve(repo);
+  await tick();
+  view.calls.at(-1).resolve({ kind: 'git_unavailable', diagnostics: ['Git 실행 파일을 찾지 못했습니다.'] });
+  await tick();
+
+  let tree = view.render();
+  assert.match(text(nodes(tree).find(node => node.props.role === 'alert')), /git --version/);
+  assert.equal(button(tree, '프로젝트 연결').props.disabled, true);
+  button(tree, 'Git 상태 다시 확인').props.onClick();
+  assert.equal(button(view.render(), 'Git 상태 다시 확인').props.disabled, true);
+  assert.equal(view.calls.at(-1).method, 'projects.inspectGitReadiness');
+  assert.equal(view.calls.at(-1).params.repo, repo);
+  assert.equal(view.calls.filter(call => call.method === 'selectPath').length, 1);
+  view.calls.at(-1).resolve({ kind: 'ready', diagnostics: [] });
+  await tick();
+
+  tree = view.render();
+  assert.equal(nodes(tree).find(node => node.props.role === 'alert'), undefined);
+  assert.equal(button(tree, '프로젝트 연결').props.disabled, false);
+  view.unmount();
+});
+
 test('project setting drafts survive navigation without another load overwriting them', async () => {
   const preference = { mode: 'repository_only', fallback_by_language: {}, custom_instruction_paths: [] };
   const project = { name: 'fixture', repo: 'C:\\fixture', planning_source_dir: '', dotnet_executable: '', code_style_preference: preference };

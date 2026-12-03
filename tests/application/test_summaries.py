@@ -1,4 +1,5 @@
 from concurrent.futures import wait
+from pathlib import Path
 from threading import Event, Lock
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -6,8 +7,8 @@ from unittest.mock import Mock, patch
 from ai_orchestrator.application import OrchestratorApplication
 
 
-def test_selected_project_checks_do_not_reuse_another_query_kinds_pending_work() -> None:
-    registry = Mock()
+def test_selected_project_checks_do_not_reuse_another_query_kinds_pending_work(tmp_path: Path) -> None:
+    registry = Mock(path=tmp_path / "projects.json")
     registry.list.return_value = [SimpleNamespace(name="first"), SimpleNamespace(name="second")]
     registry.get.return_value = SimpleNamespace(name="second")
     application = OrchestratorApplication(registry, codex_sdk=Mock())
@@ -39,9 +40,9 @@ def test_selected_project_checks_do_not_reuse_another_query_kinds_pending_work()
         application.close()
 
 
-def test_close_cancels_queued_queries_before_sdk_close_without_waiting_for_running_queries() -> None:
+def test_close_cancels_queued_queries_before_sdk_close_without_waiting_for_running_queries(tmp_path: Path) -> None:
     names = [f"project-{index}" for index in range(6)]
-    registry = Mock()
+    registry = Mock(path=tmp_path / "projects.json")
     registry.list.return_value = [SimpleNamespace(name=name) for name in names]
     sdk = Mock()
     application = OrchestratorApplication(registry, codex_sdk=sdk)

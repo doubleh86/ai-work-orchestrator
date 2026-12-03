@@ -85,14 +85,14 @@ def test_scope_review_context_survives_reload_without_mutating_contract_or_histo
     assert pipeline.store.state_path(state.id).read_bytes() == before
 
 
-def test_status_rpc_projects_the_reported_legacy_error_without_changing_raw_history(blocked) -> None:
+def test_status_rpc_projects_the_reported_legacy_error_without_changing_raw_history(blocked, tmp_path: Path) -> None:
     pipeline, state, task = blocked
     task.error = "agent codex-general produced no commit for runner-scoped-mcp-gate"
     task.action_results[-1].error = task.error
     task.action_results[-1].worker_response = REPORTED_REPLY
     pipeline.store.save(state)
     original = pipeline.store.state_path(state.id).read_bytes()
-    application = DesktopApplication(Mock(), codex_sdk=Mock())
+    application = DesktopApplication(Mock(path=tmp_path / "projects.json"), codex_sdk=Mock())
     with patch.object(application, "_pipeline", return_value=pipeline), \
             patch.object(type(pipeline._common_runtime.runs), 'status_with_controls', return_value=(state, None, None)), \
             patch.object(pipeline, "latest_main_operations", return_value={}), \

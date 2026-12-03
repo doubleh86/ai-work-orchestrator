@@ -12,11 +12,11 @@ from unittest.mock import Mock, patch
 import pytest
 
 from ai_orchestrator import mcp_bundle, result_artifacts
-from ai_orchestrator.config import AgentConfig, Config, ExecutionConfig, ProjectConfig
+from ai_orchestrator.config import AgentConfig, Config, ExecutionConfig, ProjectConfig, load_config
 from ai_orchestrator.desktop_rpc import DesktopApplication, RpcService
 from ai_orchestrator.mcp_operations import McpOperations
-from ai_orchestrator.models import RunState, Stage, TaskStatus, UserCheck, WorkTask
-from ai_orchestrator.pipeline import Pipeline, PipelineError
+from ai_orchestrator.models import RunExecutionAction, RunLockState, RunState, Stage, TaskStatus, UserCheck, WorkTask
+from ai_orchestrator.pipeline import ApprovalRequired, Pipeline, PipelineError
 from ai_orchestrator.registry import ProjectRegistry
 from ai_orchestrator.result_artifacts import ResultArtifact, artifact_digest, artifact_path, inspect_result, launch_result
 from test_pipeline import git
@@ -83,6 +83,84 @@ def test_external_plan_runs_local_worker_and_verifies_without_planning_ai(pipeli
         verified = pipeline.verify(state.id)
         assert verified.stage == Stage.VERIFIED and verified.verified_integration_head
         assert (Path(verified.execution_worktree) / "src" / "app.py").read_text() == "value = 1\n"
+
+
+def test_work_resumes_after_backend_exit_without_rerunning_completed_task(pipeline: Pipeline, tmp_path: Path) -> None:
+    worker = tmp_path / "worker.py"
+    worker.write_text(
+        "import os\n"
+        "from pathlib import Path\n"
+        "task = os.environ['AI_ORCHESTRATOR_TASK_ID']\n"
+        "Path(f'{task}.txt').write_text(task, encoding='utf-8')\n",
+        encoding="utf-8",
+    )
+    config_path = pipeline.config.path
+    config_path.write_text(
+        '[project]\nrepo = "repo"\n\n[[agents]]\nid = "general"\ncapabilities = ["general"]\n'
+        f"command = {json.dumps([sys.executable, str(worker)])}\n",
+        encoding="utf-8",
+    )
+    config = load_config(config_path)
+    pipeline = Pipeline(config)
+    base_commit = pipeline.git.head(pipeline.repo)
+    verification_python = str(Path(sys.base_exec_prefix) / "python.exe") if sys.platform == "win32" else sys.executable
+    task = {**draft(), "verify_commands": [[verification_python, "-c", "pass"]]}
+    run = pipeline.submit_external_plan(
+        f"mcp-plan-{uuid.uuid4().hex}", expected_base_commit=base_commit, summary="Two local tasks", requirements="Make two files",
+        task_drafts=[
+            {**task, "id": "first", "title": "Make first file", "expected_paths": ["first.txt"]},
+            {**task, "id": "second", "title": "Make second file", "expected_paths": ["second.txt"], "depends_on": ["first"]},
+        ],
+    )
+    pipeline.confirm_plan(run.id, expected_revision=run.plan_revision)
+    child = """
+import os
+import sys
+from unittest.mock import patch
+
+from ai_orchestrator.config import load_config
+from ai_orchestrator.execution import ProviderRunner
+from ai_orchestrator.pipeline import Pipeline
+
+run_worker = ProviderRunner.run
+
+def exit_before_second_worker(runner, **arguments):
+    if arguments['task_id'] == 'second':
+        os._exit(77)
+    return run_worker(runner, **arguments)
+
+with patch.object(ProviderRunner, 'run', exit_before_second_worker):
+    Pipeline(load_config(sys.argv[1])).execute(sys.argv[2])
+"""
+    process = subprocess.run([sys.executable, "-c", child, str(config_path), run.id], cwd=tmp_path, timeout=45, capture_output=True)
+    assert process.returncode == 77, process.stderr.decode("utf-8", errors="replace")
+
+    restarted = Pipeline(config)
+    interrupted = restarted.status(run.id)
+    first, second = interrupted.tasks
+    assert interrupted.stage == Stage.EXECUTING
+    assert first.status == TaskStatus.COMPLETED and first.completed_commit
+    assert second.status == TaskStatus.RUNNING and second.active_action is not None
+    assert restarted.run_lock_status(run.id).state == RunLockState.STALE
+    assert restarted.status_with_controls(run.id)[1].action == RunExecutionAction.NONE
+    with pytest.raises(ApprovalRequired):
+        restarted.clear_run_lock(run.id, approved=False)
+
+    assert restarted.clear_run_lock(run.id, approved=True).state == RunLockState.UNLOCKED
+    assert restarted.status_with_controls(run.id)[1].action == RunExecutionAction.RESUME
+    resumed = restarted.resume(run.id, expected_revision=run.plan_revision)
+    finished_first, finished_second = resumed.tasks
+    assert resumed.stage == Stage.READY_TO_MERGE, resumed.failure_message
+    assert finished_first.completed_commit == first.completed_commit
+    assert finished_first.action_results == first.action_results
+    assert finished_second.status == TaskStatus.COMPLETED
+    assert finished_second.attempt_count == second.attempt_count + 1
+    worktree = Path(resumed.execution_worktree)
+    assert (worktree / "first.txt").read_text(encoding="utf-8") == "first"
+    assert (worktree / "second.txt").read_text(encoding="utf-8") == "second"
+    assert restarted.git.head(restarted.repo) == base_commit
+    with pytest.raises(PipelineError, match="has no resumable failure"):
+        restarted.resume(run.id)
 
 
 def test_control_roles_confirmation_receipt_and_interrupted_execution(tmp_path: Path) -> None:

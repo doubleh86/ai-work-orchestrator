@@ -399,7 +399,7 @@ def test_retry_instruction_and_preview_status_have_separate_rpc_contracts() -> N
         rpc.dispatch("tasks.saveRetryInstruction", {**params, "taskId": "task", "requestId": "request", "text": "fix"})
 
 
-def test_chat_recovery_requires_current_failure_and_conversation_and_uses_execution_profiles() -> None:
+def test_chat_recovery_requires_current_failure_and_conversation_and_uses_execution_profiles(tmp_path: Path) -> None:
     rpc, application = service()
     params = {"projectName": "sample", "runId": "run-1", "taskId": "broken", "requestId": "request",
               "message": "고쳐서 계속해줘", "fingerprint": "failed-attempt", "conversationRevision": 2}
@@ -410,7 +410,7 @@ def test_chat_recovery_requires_current_failure_and_conversation_and_uses_execut
     for missing in ("taskId", "requestId", "message", "fingerprint", "conversationRevision"):
         with pytest.raises(Exception, match=missing):
             rpc.dispatch("tasks.repairFromChat", {key: value for key, value in params.items() if key != missing})
-    desktop = DesktopApplication(Mock())
+    desktop = DesktopApplication(Mock(path=tmp_path / "projects.json"))
     pipeline = Mock()
     with patch.object(desktop, "_pipeline", return_value=pipeline), patch.object(desktop, "_ensure_desktop_execution_profiles") as check:
         desktop.repair_task_from_chat("sample", "run-1", "broken", request_id="id", message="고쳐줘",
@@ -433,8 +433,8 @@ def test_chat_stop_and_verification_repair_preserve_the_explicit_message_in_rpc(
     ]
 
 
-def test_desktop_direct_planning_apply_cannot_bypass_preview() -> None:
-    application = DesktopApplication(Mock())
+def test_desktop_direct_planning_apply_cannot_bypass_preview(tmp_path: Path) -> None:
+    application = DesktopApplication(Mock(path=tmp_path / "projects.json"))
     pipeline = Mock()
     pipeline.status.return_value.repository_intent = "existing_structure"
     with patch.object(application, "_pipeline", return_value=pipeline):
@@ -750,7 +750,7 @@ def test_desktop_application_consumes_prepared_index_token_once(tmp_path: Path) 
     pipeline.refresh_planning_index.return_value = index
     pipeline.prepare_planning.return_value = {"id": "run-1"}
     pipeline.planning_provider_choices.return_value = [ProviderChoice("codex", "codex-general", is_default=True)]
-    application = DesktopApplication(Mock(), codex_sdk=Mock())
+    application = DesktopApplication(Mock(path=tmp_path / "projects.json"), codex_sdk=Mock())
 
     with patch.object(application, "_pipeline", return_value=pipeline):
         refreshed = application.refresh_planning_index("sample", source)
@@ -764,11 +764,11 @@ def test_desktop_application_consumes_prepared_index_token_once(tmp_path: Path) 
     assert prepare_calls[1].kwargs["prepared_source_index"] is None
 
 
-def test_desktop_application_prepares_directed_run_without_source() -> None:
+def test_desktop_application_prepares_directed_run_without_source(tmp_path: Path) -> None:
     pipeline = Mock()
     pipeline.prepare_planning.return_value = {"id": "run-1"}
     pipeline.planning_provider_choices.return_value = [ProviderChoice("codex", "codex-general", is_default=True)]
-    application = DesktopApplication(Mock(), codex_sdk=Mock())
+    application = DesktopApplication(Mock(path=tmp_path / "projects.json"), codex_sdk=Mock())
 
     with patch.object(application, "_pipeline", return_value=pipeline):
         application.prepare_planning("sample", "", planning_mode="directed", planning_request="README 표시 오류만 수정해 주세요.")
@@ -787,8 +787,8 @@ def test_desktop_application_prepares_directed_run_without_source() -> None:
     )
 
 
-def test_run_status_includes_backend_execution_control() -> None:
-    application = DesktopApplication(Mock(), codex_sdk=Mock())
+def test_run_status_includes_backend_execution_control(tmp_path: Path) -> None:
+    application = DesktopApplication(Mock(path=tmp_path / "projects.json"), codex_sdk=Mock())
     pipeline = Mock()
     state = RunState(
         id="run-1",
@@ -880,8 +880,8 @@ def test_attention_items_rpc_needs_no_project_or_approval() -> None:
     assert application.calls == [("attention_items", {})]
 
 
-def test_attention_items_isolate_project_errors_and_keep_same_run_id_distinct() -> None:
-    registry = Mock()
+def test_attention_items_isolate_project_errors_and_keep_same_run_id_distinct(tmp_path: Path) -> None:
+    registry = Mock(path=tmp_path / "projects.json")
     registry.list.return_value = [SampleProject("first"), SampleProject("second"), SampleProject("broken")]
     application = DesktopApplication(registry, codex_sdk=Mock())
 
@@ -899,10 +899,10 @@ def test_attention_items_isolate_project_errors_and_keep_same_run_id_distinct() 
     assert [(item["project_name"], item["error"]) for item in result["errors"]] == [("broken", "read denied")]
 
 
-def test_attention_items_reuse_stalled_project_future() -> None:
+def test_attention_items_reuse_stalled_project_future(tmp_path: Path) -> None:
     from concurrent.futures import wait
 
-    registry = Mock()
+    registry = Mock(path=tmp_path / "projects.json")
     registry.list.return_value = [SampleProject("fast"), SampleProject("slow")]
     application = DesktopApplication(registry, codex_sdk=Mock())
     release = Event()
@@ -927,8 +927,8 @@ def test_attention_items_reuse_stalled_project_future() -> None:
     assert calls.count("slow") == 1
 
 
-def test_active_groups_keep_same_run_id_distinct_and_isolate_project_errors() -> None:
-    registry = Mock()
+def test_active_groups_keep_same_run_id_distinct_and_isolate_project_errors(tmp_path: Path) -> None:
+    registry = Mock(path=tmp_path / "projects.json")
     registry.list.return_value = [SampleProject("first"), SampleProject("second"), SampleProject("broken")]
     application = DesktopApplication(registry, codex_sdk=Mock())
 
@@ -953,8 +953,8 @@ def test_active_groups_keep_same_run_id_distinct_and_isolate_project_errors() ->
     assert [(item["project_name"], item["error"]) for item in result["errors"]] == [("broken", "invalid project state")]
 
 
-def test_active_groups_bounded_wait_keeps_fast_project_when_other_project_stalls() -> None:
-    registry = Mock()
+def test_active_groups_bounded_wait_keeps_fast_project_when_other_project_stalls(tmp_path: Path) -> None:
+    registry = Mock(path=tmp_path / "projects.json")
     registry.list.return_value = [SampleProject("fast"), SampleProject("slow")]
     application = DesktopApplication(registry, codex_sdk=Mock())
     release = Event()

@@ -160,7 +160,14 @@ export function RegisterProject({ onClose, onAdded }: { onClose(): void; onAdded
     <form onSubmit={event => void submit(event)} className="maker-form-stack"><label className="field"><span>프로젝트 이름 · 비워 두면 폴더 이름 사용</span>
       <input value={name} disabled={busy} onChange={event => setName(event.target.value)} /></label>
       <label className="field"><span>프로젝트 폴더</span><input readOnly value={repo} /></label>
-      <button className="maker-button" type="button" disabled={busy} onClick={() => void choose()}><FolderOpen size={16} />폴더 선택</button>
+      <div className="maker-actions">
+        <button className="maker-button" type="button" disabled={busy} onClick={() => void choose()}><FolderOpen size={16} />폴더 선택</button>
+        {repo ? <button className="maker-button" type="button" disabled={busy} onClick={() => void inspect(repo)}>Git 상태 다시 확인</button> : null}
+      </div>
+      {readiness?.kind === "git_unavailable" ? <div className="maker-notice maker-notice--error" role="alert">
+        <p>Git을 설치하고 터미널에서 <code>git --version</code>이 실행되는지 확인해 주세요.</p>
+        <p>Git을 설치했거나 실행 경로를 바꿨다면 앱을 완전히 종료한 뒤 다시 열어 주세요.</p>
+      </div> : null}
       {readiness?.diagnostics.map((item, index) => <p key={index} className="maker-muted">{item}</p>)}
       {readiness?.kind === "not_initialized" ? <><p>이 폴더에서 작업 기록을 관리하려면 Git 저장소를 준비해야 합니다.</p>
         <button className="maker-button" type="button" disabled={busy} onClick={() => void prepare()}>작업 기록 준비</button></> : null}
