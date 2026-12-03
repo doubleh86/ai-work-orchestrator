@@ -6,6 +6,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from ai_orchestrator.codex_model_preferences import CODEX_SOL_MODEL
 from ai_orchestrator.config import AgentConfig, Config, ExecutionConfig, NVIDIA_MODEL_PRESETS, ProjectConfig
 from ai_orchestrator.models import (
     EffortExecutionBinding, EffortPolicyState, ProfileSource, RunState, RunStep, Stage, TaskAction, TaskActionResult, TaskStatus, WorkTask,
@@ -191,14 +192,15 @@ def test_running_owner_keeps_state_while_pending_profile_survives_progress_saves
         assert json.loads(Path(state.structured_plan_path).read_text(encoding="utf-8"))["tasks"][-1]["provider_id"] == "nvidia"
 
 
-def test_queued_profile_can_be_changed_again_and_rejects_old_visible_snapshot(profile_run) -> None:
+def test_queued_profile_can_be_changed_again_and_rejects_old_visible_snapshot(profile_run, monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr("ai_orchestrator.codex_model_preferences.application_config_root", lambda: tmp_path / "model-prefs")
     pipeline, state = profile_run
     active_pending(pipeline, state)
     with pipeline.store.lock(state.id, "resume"):
         visible = save(pipeline, state)
         with pytest.raises(PipelineError, match="최신 설정"):
             save(pipeline, state)
-        updated = save(pipeline, visible, agent_id="codex", model="gpt-6.2-sol", reasoning_effort="medium")
+        updated = save(pipeline, visible, agent_id="codex", model=CODEX_SOL_MODEL, reasoning_effort="medium")
         assert updated.tasks[-1].reasoning_effort == "medium"
         assert state.tasks[-1].reasoning_effort == "high"
 

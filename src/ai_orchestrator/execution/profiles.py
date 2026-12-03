@@ -6,6 +6,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 from typing import Callable, Mapping, Protocol
 
+from ..codex_model_preferences import CODEX_MODEL_PRESETS, codex_model_family
 from ..config import AgentConfig, supported_models, supported_reasoning_efforts
 from ..errors import PipelineError
 from ..models import ProfileSource, RunState, TaskAction, TaskStatus, WorkTask
@@ -128,7 +129,11 @@ class TaskProfileValidator:
             )
             if agent.provider_id == "nvidia":
                 available_models += self.registered_models()
-            if model and model not in available_models:
+            saved_successor = (
+                agent.provider_id == task.provider_id == "codex" and model == task.model
+                and model not in CODEX_MODEL_PRESETS and codex_model_family(model)
+            )
+            if model and model not in available_models and not saved_successor:
                 available = ", ".join(available_models) or "provider default only"
                 raise PipelineError(f"unsupported execution model for {agent.provider_id}: {model}; available: {available}")
 

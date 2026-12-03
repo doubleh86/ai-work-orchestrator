@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import PurePosixPath
+from typing import Callable
 
 from .codex_model_preferences import (
     CODEX_ASTRA_MODEL, CODEX_LUNA_MODEL, CODEX_SOL_MODEL, CODEX_TERRA_MODEL, DEFAULT_CODEX_MODELS, codex_model_order,
@@ -14,6 +15,7 @@ AUTOMATIC_CODEX_MODELS = DEFAULT_CODEX_MODELS
 CLAUDE_SONNET_MODEL = "sonnet"
 CLAUDE_OPUS_MODEL = "opus"
 AUTOMATIC_CLAUDE_MODELS = (CLAUDE_SONNET_MODEL, CLAUDE_OPUS_MODEL)
+CodexModelUpgrade = Callable[[str, str], str]
 
 _SENSITIVE_WORDS = (
     "auth", "security", "permission", "database", "migration", "schema", "contract", "state transition",
@@ -35,11 +37,16 @@ class ModelSelection:
     reason: str
 
 
-def _enabled_codex_selection(decision: ModelSelection, enabled: tuple[str, ...] | None) -> ModelSelection:
+def _enabled_codex_selection(
+    decision: ModelSelection, enabled: tuple[str, ...] | None, upgrade: CodexModelUpgrade | None,
+) -> ModelSelection:
     models = codex_model_order(preferred=decision.model, enabled=enabled)
     model = next((item for item in models if decision.reasoning_effort in supported_reasoning_efforts("codex", item)), models[0])
     efforts = supported_reasoning_efforts("codex", model)
     effort = decision.reasoning_effort if decision.reasoning_effort in efforts else efforts[-1]
+    upgraded = upgrade(model, effort) if upgrade is not None else model
+    if isinstance(upgraded, str) and upgraded and upgraded != model:
+        return ModelSelection(upgraded, effort, f"{model}의 후속 모델인 {upgraded} 선택")
     if model == decision.model and effort == decision.reasoning_effort:
         return decision
     return ModelSelection(model, effort, f"사용할 모델 설정에 따라 {model} 선택")
@@ -64,9 +71,10 @@ def small_codex_task(task: WorkTask) -> bool:
 
 def select_codex_model(
     mode: EffortMode, *, purpose: str, task: WorkTask | None = None, reasoning_effort: str = "", enabled: tuple[str, ...] | None = None,
+    upgrade: CodexModelUpgrade | None = None,
 ) -> ModelSelection:
     if purpose != "task":
-        return _enabled_codex_selection(ModelSelection(CODEX_ASTRA_MODEL, "high", "기획·원인 판단은 6.2 Astra"), enabled)
+        return _enabled_codex_selection(ModelSelection(CODEX_ASTRA_MODEL, "high", "기획·원인 판단은 6.2 Astra"), enabled, upgrade)
     if task is not None:
         text = " ".join((task.title, task.description, *task.acceptance_criteria, *task.expected_paths)).casefold()
         important = bool(
@@ -80,7 +88,9 @@ def select_codex_model(
         important = True
     if (mode == EffortMode.ECONOMY and not important and task is not None and small_codex_task(task)
             and reasoning_effort not in {"xhigh", "max", "ultra"}):
-        return _enabled_codex_selection(ModelSelection(CODEX_LUNA_MODEL, "high", "절약 · 범위가 명확한 낮은 위험의 작은 수정"), enabled)
+        return _enabled_codex_selection(
+            ModelSelection(CODEX_LUNA_MODEL, "high", "절약 · 범위가 명확한 낮은 위험의 작은 수정"), enabled, upgrade,
+        )
     if (mode == EffortMode.BALANCED and not important and task is not None and small_codex_task(task)
             and reasoning_effort not in {"xhigh", "max", "ultra"}):
         decision = ModelSelection(CODEX_TERRA_MODEL, "medium", "균형 · 6.1 Terra로 범위가 명확한 낮은 위험의 작은 수정")
@@ -94,7 +104,7 @@ def select_codex_model(
     efforts = ("low", "medium", "high", "xhigh", "max", "ultra")
     if mode != EffortMode.ECONOMY and reasoning_effort in efforts and efforts.index(reasoning_effort) > efforts.index(decision.reasoning_effort):
         decision = ModelSelection(decision.model, reasoning_effort, f"{decision.reason} · 권장 추론 유지")
-    return _enabled_codex_selection(decision, enabled)
+    return _enabled_codex_selection(decision, enabled, upgrade)
 
 
 def automatic_codex_profile(source: ProfileSource, model: str) -> bool:

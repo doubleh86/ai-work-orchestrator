@@ -10,6 +10,7 @@ from ..codex_sdk import CodexSdkProgress
 from ..config import AgentConfig
 from ..effort_policy import resolve_reasoning_profile
 from ..errors import PipelineError
+from ..model_selection import CodexModelUpgrade
 from ..models import EffortMode, EffortPlanningBinding, EffortPolicyState, ProfileSource, ResolvedEffortPolicy, RunState
 from ..usage import UsageContext
 
@@ -63,6 +64,7 @@ class PlanningInvocation:
     record_progress: PlanningProgressRecorder
     conversation_id: Callable[[RunState], str]
     invoke_provider: PlanningProviderInvocation
+    codex_upgrade: CodexModelUpgrade | None = None
 
     def invoke(
         self,
@@ -113,6 +115,7 @@ class PlanningInvocation:
                 mode=EffortMode.BALANCED, provider_id=agent.provider_id, model=model, reasoning_effort=reasoning_effort,
                 profile_source=state.planning_profile_source, baseline_reasoning_effort=state.planning_effort_baseline_reasoning,
                 purpose="planning", configured_model=agent.model,
+                codex_upgrade=self.codex_upgrade,
             )
             if decision.unsupported_effects:
                 raise PipelineError("automatic Planning model requires its original profile baseline")

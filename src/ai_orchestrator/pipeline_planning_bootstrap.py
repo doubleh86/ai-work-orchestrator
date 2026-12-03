@@ -108,6 +108,8 @@ def build_planning_commands(
     retry_guidance: TaskRetryGuidance,
     effort: EffortCommands,
 ) -> PlanningCommands:
+    codex_upgrade = getattr(resources.codex_sdk, "automatic_model_upgrade", None)
+
     def ensure_git_ready() -> None:
         planning_indexes.ensure_planning_git_ready(resources.repo)
 
@@ -295,6 +297,7 @@ def build_planning_commands(
             shared_workspace=uses_shared_workspace,
             available_agent=availability.require,
             reviewer_compatible=availability.reviewer_compatible,
+            codex_upgrade=codex_upgrade,
         )
 
     def invocation() -> PlanningInvocation:
@@ -316,6 +319,7 @@ def build_planning_commands(
             record_progress=partial(record_planning_progress, state_lock=resources.state_lock),
             conversation_id=planning_conversation_id,
             invoke_provider=provider.invoke,
+            codex_upgrade=codex_upgrade,
         )
 
     def preparation() -> PlanningPreparation:
@@ -485,6 +489,7 @@ def build_planning_commands(
         lambda: resources.config.routing,
         lambda: tuple(resources.nvidia_model_api_keys),
         lambda: providers.choices.planning_execution_agents(),
+        codex_upgrade=codex_upgrade,
     )
     intake = PlanningIntake(
         lambda run_id: resources.store.state_path(run_id),

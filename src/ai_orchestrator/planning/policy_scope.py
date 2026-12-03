@@ -12,6 +12,7 @@ from typing import Callable, Iterator, Protocol
 from ..config import AgentConfig
 from ..effort_policy import resolve_reasoning_profile
 from ..errors import PipelineError
+from ..model_selection import CodexModelUpgrade
 from ..models import EffortPlanningBinding, EffortPolicyState, EffortProfileSnapshot, ProfileSource, ResolvedEffortPolicy, RunState, utc_now
 
 
@@ -48,6 +49,7 @@ class PlanningPolicyScope:
     records: PlanningPolicyRecords
     default_agent_id: Callable[[], str]
     available_agent: Callable[[str, str], AgentConfig]
+    codex_upgrade: CodexModelUpgrade | None = None
 
     @contextmanager
     def scope(self, state: RunState, *, purpose: str) -> Iterator[ResolvedEffortPolicy | None]:
@@ -73,6 +75,7 @@ class PlanningPolicyScope:
             baseline_reasoning_effort=state.planning_effort_baseline_reasoning,
             purpose="planning",
             configured_model=agent.model,
+            codex_upgrade=self.codex_upgrade,
         )
         if "mode_profile_baseline_missing" in reasoning.unsupported_effects:
             raise PipelineError("Planning effort policy requires the original reasoning profile")

@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Callable, ContextManager
 
-from ..codex_model_preferences import CODEX_ASTRA_MODELS, CODEX_LUNA_MODEL, CODEX_SOL_MODELS, CODEX_TERRA_MODEL, enabled_codex_models
+from ..codex_model_preferences import CODEX_ASTRA_MODELS, CODEX_SOL_MODELS, codex_model_family, enabled_codex_models
 from ..models import EffortPolicyState, EffortProfileSnapshot, ProfileSource, ResolvedEffortPolicy, RunState, TaskAction, WorkTask
 from .errors import TaskVerificationFailure
 
@@ -17,7 +17,7 @@ def automatic_model_escalation_matches(task: WorkTask, expected: EffortProfileSn
         return False
     evidence = task.action_results[index]
     return bool(
-        expected.provider_id == "codex" and expected.model in {CODEX_LUNA_MODEL, CODEX_TERRA_MODEL}
+        expected.provider_id == "codex" and codex_model_family(expected.model) in {"luna", "terra"}
         and expected.profile_source == ProfileSource.MODE
         and task.model in (*CODEX_SOL_MODELS, *CODEX_ASTRA_MODELS)
         and (task.agent_id, task.provider_id, task.reasoning_effort, task.profile_source)
@@ -36,7 +36,7 @@ class AutomaticModelEscalation:
     save_state: Callable[[RunState], None]
 
     def promote(self, state: RunState, task: WorkTask, failure: TaskVerificationFailure) -> None:
-        if (task.provider_id != "codex" or task.model not in {CODEX_LUNA_MODEL, CODEX_TERRA_MODEL} or task.profile_source != ProfileSource.MODE
+        if (task.provider_id != "codex" or codex_model_family(task.model) not in {"luna", "terra"} or task.profile_source != ProfileSource.MODE
                 or task.model_escalation_result_index >= 0 or not state.active_policy_id):
             return
         environment_errors = (
@@ -68,7 +68,6 @@ class AutomaticModelEscalation:
             if not automatic_model_escalation_matches(task, expected, policy):
                 task.model, task.reasoning_effort, task.model_escalation_policy_id, task.model_escalation_result_index = previous
                 return
-            source_label = "6.1 Terra" if previous[0] == CODEX_TERRA_MODEL else "Luna"
-            task.model_selection_reason = f"코드 검증 실패 수정 · {source_label}에서 {target}로 1회 변경"
+            task.model_selection_reason = f"코드 검증 실패 수정 · {previous[0]}에서 {target}로 1회 변경"
             state.add_event("model_selection", f"{task.id}: {task.model_selection_reason}")
             self.save_state(state)

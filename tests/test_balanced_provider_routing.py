@@ -2,15 +2,21 @@ from dataclasses import replace
 
 import pytest
 
+from ai_orchestrator.codex_model_preferences import CODEX_ASTRA_MODEL, CODEX_SOL_MODEL
 from ai_orchestrator.config import AgentConfig, ConfigError, RoutingConfig, RoutingRule, create_default_config, load_config
 from ai_orchestrator.models import ProfileSource, ReviewStatus, WorkTask
 from ai_orchestrator.planner import PLAN_MARKER, Plan, PlanningError, assign_plan_agents, parse_structured_plan, planning_prompt
 
 
 AGENTS = (
-    AgentConfig("codex", ("backend", "general"), (), 10, provider_id="codex", model="gpt-6.1-sol"),
+    AgentConfig("codex", ("backend", "general"), (), 10, provider_id="codex", model=CODEX_SOL_MODEL),
     AgentConfig("claude", ("backend", "general"), ("claude",), 10, provider_id="claude", model="sonnet"),
 )
+
+
+@pytest.fixture(autouse=True)
+def isolated_codex_model_preferences(monkeypatch, tmp_path):
+    monkeypatch.setattr("ai_orchestrator.codex_model_preferences.application_config_root", lambda: tmp_path)
 
 
 def tasks(count=4):
@@ -27,7 +33,7 @@ def assign(selected_tasks, *, agents=AGENTS, routing=None, available=None, seque
 def test_auto_profiles_balance_by_provider_and_resolve_models_without_adding_review():
     selected = assign(tasks(6))
     assert [task.provider_id for task in selected] == ["codex", "claude"] * 3
-    assert [task.model for task in selected] == ["gpt-6.2-astra", "opus"] * 3
+    assert [task.model for task in selected] == [CODEX_ASTRA_MODEL, "opus"] * 3
     assert all(task.profile_source == ProfileSource.MODE for task in selected)
     assert all(task.review_status == ReviewStatus.NOT_REQUIRED and not task.reviewer_agent_id for task in selected)
     assert all(task.routing_reason == "connected provider workload balance" for task in selected)
@@ -63,11 +69,12 @@ def test_unavailable_agents_are_not_used_when_recommendation_is_empty():
 
 def test_manual_recommended_and_rule_profiles_are_preserved():
     manual = WorkTask("manual", "직접 선택", ["backend"], agent_id="codex", provider_id="codex",
-                      model="gpt-6.2-sol", reasoning_effort="high", profile_source=ProfileSource.MANUAL)
-    recommended = WorkTask("recommend", "추천", ["backend"], provider_id="codex", model="gpt-6.2-sol", reasoning_effort="max")
+                      model=CODEX_SOL_MODEL, reasoning_effort="high", profile_source=ProfileSource.MANUAL)
+    recommended = WorkTask("recommend", "추천", ["backend"], provider_id="codex", model=CODEX_SOL_MODEL, reasoning_effort="max")
     selected = assign([manual, recommended, *tasks(2)])
     assert [(task.provider_id, task.reasoning_effort) for task in selected[:2]] == [("codex", "high"), ("codex", "max")]
     assert manual.profile_source == ProfileSource.MANUAL
+    assert selected[0].model == CODEX_SOL_MODEL
     assert all(task.provider_id == "claude" for task in selected[2:])
     routing = RoutingConfig(default_provider="codex", rules=(RoutingRule(("backend",), "codex"),))
     assert all(task.provider_id == "codex" for task in assign(tasks(), routing=routing))

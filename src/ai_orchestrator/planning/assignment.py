@@ -2,9 +2,9 @@ from __future__ import annotations
 
 from collections import Counter
 
-from ..codex_model_preferences import CODEX_MODEL_PRESETS, codex_model_order, enabled_codex_models
+from ..codex_model_preferences import CODEX_MODEL_PRESETS, codex_model_family, codex_model_order, enabled_codex_models
 from ..config import AgentConfig, RoutingConfig, supported_models, supported_reasoning_efforts
-from ..model_selection import automatic_claude_profile, select_claude_model, select_codex_model
+from ..model_selection import CodexModelUpgrade, automatic_claude_profile, select_claude_model, select_codex_model
 from ..models import EffortMode, ProfileSource, ReviewStatus, WorkTask
 from .contracts import Plan, PlanningError
 
@@ -19,12 +19,14 @@ def assign_plan_agents(
     sequential: bool = False,
     effort_mode: EffortMode | None = None,
     preserved_profile_ids: frozenset[str] = frozenset(),
+    codex_upgrade: CodexModelUpgrade | None = None,
 ) -> Plan:
     if plan.questions:
         raise PlanningError("cannot assign agents while clarification is required")
     assign_agents(
         plan.tasks, agents, routing or RoutingConfig(), execution_agent_ids=execution_agent_ids,
         additional_models=additional_models, sequential=sequential, effort_mode=effort_mode, preserved_profile_ids=preserved_profile_ids,
+        codex_upgrade=codex_upgrade,
     )
     return plan
 
@@ -119,6 +121,7 @@ def assign_agents(
     sequential: bool = False,
     effort_mode: EffortMode | None = None,
     preserved_profile_ids: frozenset[str] = frozenset(),
+    codex_upgrade: CodexModelUpgrade | None = None,
 ) -> None:
     assigned: Counter[str] = Counter()
     provider_assignments: Counter[str] = Counter()
@@ -154,7 +157,9 @@ def assign_agents(
             configured = tuple(agent.model for agent in agents if agent.provider_id == selected.provider_id and agent.model)
             extra_models = (additional_models or {}).get(selected.provider_id, ())
             available_models = supported_models(selected.provider_id, (*configured, *extra_models))
-        saved_codex_model = manual and task.id in preserved_profile_ids and codex_models is not None and recommended_model in CODEX_MODEL_PRESETS
+        saved_codex_model = (
+            manual and task.id in preserved_profile_ids and codex_models is not None and codex_model_family(recommended_model)
+        )
         if recommended_model and recommended_model not in available_models and not saved_codex_model:
             available = ", ".join(available_models) or "provider default only"
             raise PlanningError(
@@ -163,6 +168,9 @@ def assign_agents(
         selected_model = recommended_model if manual else recommended_model or selected.model
         if manual and selected.provider_id == "codex" and not selected_model:
             selected_model = codex_model_order(enabled=codex_models)[0]
+            upgraded = codex_upgrade(selected_model, recommended_effort) if codex_upgrade is not None else None
+            if isinstance(upgraded, str) and upgraded:
+                selected_model = upgraded
         if recommended_effort:
             effort_model = recommended_model if codex_models is not None and not manual else selected_model
             supported_efforts = supported_reasoning_efforts(selected.provider_id, effort_model)
@@ -183,6 +191,7 @@ def assign_agents(
         if selected.provider_id == "codex" and not manual:
             decision = select_codex_model(
                 effort_mode or EffortMode.BALANCED, purpose="task", task=task, reasoning_effort=recommended_effort, enabled=codex_models,
+                upgrade=codex_upgrade,
             )
             task.model, task.reasoning_effort = decision.model, decision.reasoning_effort
             task.profile_source = ProfileSource.MODE

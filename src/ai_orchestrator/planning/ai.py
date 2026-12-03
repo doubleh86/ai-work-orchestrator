@@ -11,6 +11,7 @@ from ..config import RoutingConfig, AgentConfig
 from ..document_index import PlanningSourceIndex
 from ..execution import ProviderRunner
 from ..execution.provider_commands import agent_command
+from ..model_selection import CodexModelUpgrade
 from ..models import PlanningMode, WorkTask, ResolvedEffortPolicy, RunState
 from ..planner import execution_profile_guidance, Plan
 from ..planning import render_planning_chat_prompt
@@ -35,6 +36,7 @@ class PlanningAI:
     routing: Callable[[], RoutingConfig]
     registered_models: Callable[[], tuple[str, ...]]
     execution_agents: Callable[[], tuple[AgentConfig, ...]]
+    codex_upgrade: CodexModelUpgrade | None = None
 
     def build_plan(
         self, state: RunState, document: str, *, clarification_context: str = "", source_index: PlanningSourceIndex | None = None,
@@ -100,6 +102,7 @@ class PlanningAI:
             execution_agents=execution_agents, planning_mode=planning_mode, require_directory_task_draft=require_directory_task_draft,
             previous_tasks=previous_tasks, sequential=sequential, greenfield_bootstrap=greenfield_bootstrap,
             greenfield_initial=greenfield_initial, greenfield_feature=greenfield_feature,
+            codex_upgrade=self.codex_upgrade,
         )
 
     def cache_key(self, state: RunState, agent: AgentConfig, prompt: str) -> str:

@@ -47,7 +47,7 @@ export function CodexModelSettings() {
   return <details className="maker-codex-model-settings">
     <summary>사용할 모델</summary>
     <div className="maker-form-stack">
-      <p>선택한 모델을 새 작업의 모델 목록과 자동 배정에 사용합니다. 모든 프로젝트에 적용됩니다.</p>
+      <p>선택한 모델을 모든 프로젝트에 적용합니다. 자동 배정은 같은 계열에서 사용 가능한 후속 모델을 따라갑니다.</p>
       {settings ? <div className="maker-codex-model-list" role="group" aria-label="사용할 Codex 모델">
         {settings.models.map(id => <label key={id}>
           <input type="checkbox" checked={enabled.includes(id)} disabled={busy} onChange={event => {

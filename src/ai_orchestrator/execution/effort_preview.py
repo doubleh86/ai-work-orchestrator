@@ -10,6 +10,7 @@ from ..effort_policy import (
     EffortModePreview, EffortTaskPreview, ReasoningDecision, ReviewDecision, resolve_reasoning_profile, resolve_review_decision,
 )
 from ..errors import PipelineError
+from ..model_selection import CodexModelUpgrade
 from ..models import EffortMode, ProfileSource, RunState, TaskStatus
 from .profiles import ReviewerCompatibility
 
@@ -23,6 +24,7 @@ class EffortPreviewBuilder:
     reviewer_compatible: ReviewerCompatibility
     is_selectable: Callable[[AgentConfig, str], bool]
     is_available: Callable[[AgentConfig, str], bool]
+    codex_upgrade: CodexModelUpgrade | None = None
 
     def build(
         self, state: RunState, selected: EffortMode, policy_revision: int, *, preserve_execution_profiles: bool = False,
@@ -43,6 +45,7 @@ class EffortPreviewBuilder:
                 baseline_reasoning_effort=state.planning_effort_baseline_reasoning,
                 purpose="planning",
                 configured_model=agent.model,
+                codex_upgrade=self.codex_upgrade,
             )
         previews: list[EffortTaskPreview] = []
         manual_ids: list[str] = []
@@ -64,7 +67,7 @@ class EffortPreviewBuilder:
                     reasoning_effort=task.reasoning_effort,
                     profile_source=task.profile_source,
                     baseline_reasoning_effort=task.effort_baseline_reasoning,
-                    purpose="task", task=task,
+                    purpose="task", task=task, codex_upgrade=self.codex_upgrade,
                 )
             reviewer_available = bool(task.reviewer_agent_id) or any(
                 self.reviewer_compatible(task, candidate, policy_added=True)

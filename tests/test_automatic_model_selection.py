@@ -357,6 +357,43 @@ class AutomaticModelSelectionTest(unittest.TestCase):
                 pipeline._common_runtime.planning.ai.invoke(state, worker, "Plan", prompt, root / "planning.log")
                 self.assertEqual(provider.call_args.kwargs["model"], CODEX_ASTRA_MODEL)
 
+    def test_catalog_upgrade_is_used_by_a_new_plan_and_pinned_for_started_execution(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch("ai_orchestrator.codex_model_preferences.application_config_root", return_value=Path(directory) / "model-prefs"),
+        ):
+            root = Path(directory)
+            worker = AgentConfig("worker", ("general",), (), 4, provider_id="codex", model=CODEX_SOL_MODEL)
+            sdk = Mock()
+            successor = "gpt-6.2-terra"
+            sdk.automatic_model_upgrade.side_effect = lambda model, effort: successor if model == CODEX_TERRA_MODEL else model
+            pipeline = Pipeline(Config(path=root / "config.toml", project=ProjectConfig(repo=root), execution=ExecutionConfig(),
+                                       agents=(worker,), planning=PlanningConfig(agent_id="worker")), codex_sdk=sdk)
+            state = RunState("new-plan", "", "", str(root), "main", stage=Stage.REVIEWED,
+                             planning_agent_id=worker.id, planning_provider_id="codex", planning_profile_source=ProfileSource.ROUTING)
+            pipeline.store.save(state)
+            draft = task_plan_draft(small_task())
+            draft["verify_commands"] = [[sys.executable, "-c", "pass"]]
+            plan = pipeline._common_runtime.planning.draft_validator().validate(state, [draft], execution_agents=(worker,))
+            self.assertEqual((plan.tasks[0].model, plan.tasks[0].reasoning_effort), (successor, "medium"))
+            pipeline._common_runtime.planning.lifecycle.apply_plan(state, plan)
+            self.assertFalse(pipeline.preview_effort_mode(state.id, "balanced", expected_revision=0).requires_plan_review)
+            state.plan_approved_revision = state.plan_revision
+            pipeline.store.save(state)
+            pipeline.set_effort_mode(state.id, "balanced", expected_revision=0, request_id=str(uuid.uuid4()))
+            execution = pipeline._common_runtime.execution.policy
+            request = execution.begin_effort_execution(state, agent_overrides=None, model_overrides=None, reasoning_effort_overrides=None)
+
+            sdk.automatic_model_upgrade.reset_mock(side_effect=True)
+            sdk.automatic_model_upgrade.return_value = "gpt-6.3-terra"
+            restored = pipeline.store.load(state.id)
+            repeated = execution.begin_effort_execution(
+                restored, agent_overrides=None, model_overrides=None, reasoning_effort_overrides=None,
+            )
+            self.assertTrue(request)
+            self.assertEqual((repeated, restored.tasks[0].model), (request, successor))
+            sdk.automatic_model_upgrade.assert_not_called()
+
     def test_planning_without_a_selected_mode_closes_the_sdk_default_but_keeps_manual_choice(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

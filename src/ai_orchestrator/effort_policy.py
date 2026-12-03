@@ -4,7 +4,9 @@ from dataclasses import dataclass
 
 from .config import supported_reasoning_efforts
 from .models import EffortMode, ProfileSource, WorkTask
-from .model_selection import CLAUDE_SONNET_MODEL, automatic_claude_profile, automatic_codex_profile, select_claude_model, select_codex_model
+from .model_selection import (
+    CLAUDE_SONNET_MODEL, CodexModelUpgrade, automatic_claude_profile, automatic_codex_profile, select_claude_model, select_codex_model,
+)
 
 
 class EffortPolicyError(ValueError):
@@ -82,6 +84,7 @@ def resolve_reasoning_profile(
     purpose: str = "",
     task: WorkTask | None = None,
     configured_model: str | None = None,
+    codex_upgrade: CodexModelUpgrade | None = None,
 ) -> ReasoningDecision:
     selected_mode = _mode(mode)
     selected_source = _source(profile_source)
@@ -113,7 +116,8 @@ def resolve_reasoning_profile(
     if purpose and automatic:
         if provider == "claude" and effort and effort not in supported_reasoning_efforts(provider, selected_model):
             raise EffortPolicyError(f"unsupported reasoning effort for {provider}/{selected_model}: {effort}")
-        decision = (select_codex_model(selected_mode, purpose=purpose, task=task, reasoning_effort=effort) if provider == "codex"
+        decision = (select_codex_model(selected_mode, purpose=purpose, task=task, reasoning_effort=effort, upgrade=codex_upgrade)
+                    if provider == "codex"
                     else select_claude_model(selected_mode, task=task, reasoning_effort=effort))
         # A provider's automatic model option may accompany explicit reasoning.
         manual_effort = selected_source == ProfileSource.MANUAL and effort

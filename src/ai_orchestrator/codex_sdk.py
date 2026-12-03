@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import math
 import os
 import platform
@@ -19,16 +20,22 @@ from typing import TYPE_CHECKING, Callable
 
 from .account_usage import AccountUsage, codex_quota_summary
 from .app_paths import application_config_root
-from .codex_model_preferences import codex_model_order
+from .codex_model_preferences import codex_model_family, codex_model_order
 from .execution_control import CancellationSignal, ExecutionStopped
 from .usage import CodexUsageTracker, TokenCounts, UsageObservation
 from .worker_mcp import WorkerMcpServer, codex_mcp_config, redact_mcp_data, redact_mcp_output, secret_values
 
 if TYPE_CHECKING:
     from openai_codex import ApprovalMode, Codex, CodexConfig, Sandbox, Thread as CodexThread, TurnHandle, TurnResult
+    from openai_codex.generated.v2_all import Model
     from openai_codex.types import Notification, ThreadItem, ThreadTokenUsage, Turn
 
 from . import __version__
+
+
+_MODEL_CATALOG_TTL_SECONDS = 300
+_MODEL_CATALOG_RETRY_SECONDS = 30
+_logger = logging.getLogger(__name__)
 
 
 class CodexSdkError(RuntimeError):
@@ -322,8 +329,58 @@ class CodexSdkManager:
         self._login_lock = threading.Lock()
         self._login_operation: _LoginOperation | None = None
         self._api_key_login_result: tuple[str, CodexSdkLoginState] | None = None
+        self._model_catalog_lock = threading.Lock()
+        self._model_catalog: tuple[Model, ...] = ()
+        self._model_catalog_expires_at = 0.0
         self._lock = threading.Lock()
         self._closed = False
+
+    def automatic_model_upgrade(self, model: str, reasoning_effort: str) -> str:
+        family = codex_model_family(model)
+        if not family:
+            return model
+        catalog = {name: entry for entry in self._automatic_model_catalog() for name in (entry.id, entry.model)}
+        selected = model
+        seen = {model}
+        current = catalog.get(model)
+        while current is not None:
+            successor = current.upgrade_info.model if current.upgrade_info else current.upgrade
+            if not successor:
+                return selected
+            if successor in seen:
+                return model
+            current = catalog.get(successor)
+            if current is None or codex_model_family(current.model) != family:
+                return selected
+            seen.add(successor)
+            if not current.hidden and (not reasoning_effort or any(
+                _enum_value(option.reasoning_effort) == reasoning_effort for option in current.supported_reasoning_efforts
+            )):
+                selected = current.model
+        return selected
+
+    def _automatic_model_catalog(self) -> tuple[Model, ...]:
+        with self._model_catalog_lock:
+            if time.monotonic() >= self._model_catalog_expires_at:
+                client = None
+                try:
+                    client = self._acquire_client()
+                    self._model_catalog = tuple(client.models(include_hidden=True).data)
+                except Exception as error:
+                    if client is not None:
+                        self._discard_client(client)
+                    _logger.warning("Codex 모델 목록을 갱신하지 못해 기존 프리셋을 사용합니다 (%s).", type(error).__name__)
+                    self._model_catalog = ()
+                    self._model_catalog_expires_at = time.monotonic() + _MODEL_CATALOG_RETRY_SECONDS
+                else:
+                    self._release_client(client)
+                    self._model_catalog_expires_at = time.monotonic() + _MODEL_CATALOG_TTL_SECONDS
+            return self._model_catalog
+
+    def _invalidate_model_catalog(self) -> None:
+        with self._model_catalog_lock:
+            self._model_catalog = ()
+            self._model_catalog_expires_at = 0.0
 
     def account_status(self) -> CodexSdkAccountStatus:
         client = self._acquire_client()
@@ -614,6 +671,7 @@ class CodexSdkManager:
             self._release_client(conversation.client)
 
     def discard_idle_clients(self) -> None:
+        self._invalidate_model_catalog()
         with self._lock:
             clients = tuple(self._idle_clients)
             self._idle_clients.clear()
@@ -676,6 +734,8 @@ class CodexSdkManager:
             reading_account = True
             response = operation.client.account(refresh_token=False)
             account = _account_status(response)
+            if success and account.authenticated:
+                self._invalidate_model_catalog()
             with self._login_lock:
                 if self._login_operation is not operation:
                     return

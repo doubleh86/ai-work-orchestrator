@@ -144,7 +144,7 @@ class FakeCodex:
             raise self.account_error
         return self.account_response
 
-    def models(self) -> object:
+    def models(self, *, include_hidden: bool = False) -> object:
         self.models_calls += 1
         return self.models_response
 
@@ -205,8 +205,14 @@ def _enum(value: str) -> SimpleNamespace:
     return SimpleNamespace(value=value)
 
 
-def _model(model: str, *, default: bool = False, reasoning_effort: str = "high") -> SimpleNamespace:
-    return SimpleNamespace(id=model, model=model, is_default=default, default_reasoning_effort=_enum(reasoning_effort))
+def _model(
+    model: str, *, default: bool = False, reasoning_effort: str = "high", upgrade: str | None = None, hidden: bool = False,
+) -> SimpleNamespace:
+    return SimpleNamespace(
+        id=model, model=model, hidden=hidden, is_default=default, upgrade=upgrade, upgrade_info=None,
+        default_reasoning_effort=_enum(reasoning_effort),
+        supported_reasoning_efforts=[SimpleNamespace(reasoning_effort=_enum(reasoning_effort))],
+    )
 
 
 def _thread_item(item_type: str, **values: object) -> SimpleNamespace:
@@ -405,6 +411,38 @@ def test_automatic_model_cannot_fall_back_to_a_legacy_sdk_default(tmp_path: Path
         with pytest.raises(CodexSdkError, match="gpt-6.2-sol"):
             manager.run_turn(request(tmp_path, model="", reasoning_effort=""))
         assert client.thread_start_calls == []
+    finally:
+        manager.close()
+
+
+@pytest.mark.parametrize(
+    ("successor", "effort", "hidden", "expected"),
+    [
+        ("gpt-6.3-sol", "high", False, "gpt-6.3-sol"),
+        ("gpt-6.3-sol", "low", False, "gpt-6.2-sol"),
+        ("gpt-6.3-sol", "high", True, "gpt-6.2-sol"),
+        ("gpt-6.3-astra", "high", False, "gpt-6.2-sol"),
+    ],
+)
+def test_automatic_model_upgrade_requires_a_visible_compatible_same_family_successor(successor, effort, hidden, expected):
+    client = FakeCodex()
+    source = _model("gpt-6.2-sol", hidden=True)
+    source.upgrade_info = SimpleNamespace(model=successor)
+    client.models_response.data = [source, _model(successor, reasoning_effort=effort, hidden=hidden)]
+    manager = CodexSdkManager(client_factory=FakeClientFactory([client]))
+    try:
+        assert manager.automatic_model_upgrade("gpt-6.2-sol", "high") == expected
+        assert manager.automatic_model_upgrade("gpt-6.2-sol", "high") == expected
+        assert client.models_calls == 1
+    finally:
+        manager.close()
+
+
+def test_automatic_model_upgrade_falls_back_to_the_preset_when_catalog_lookup_fails(caplog):
+    manager = CodexSdkManager(client_factory=FakeClientFactory([]))
+    try:
+        assert manager.automatic_model_upgrade("gpt-6.2-sol", "high") == "gpt-6.2-sol"
+        assert "모델 목록을 갱신하지 못해" in caplog.text
     finally:
         manager.close()
 

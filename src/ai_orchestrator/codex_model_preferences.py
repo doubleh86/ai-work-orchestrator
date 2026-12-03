@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 from .app_paths import application_config_root
@@ -20,6 +21,7 @@ DEFAULT_CODEX_MODELS = (CODEX_SOL_MODEL, CODEX_ASTRA_MODEL, CODEX_TERRA_MODEL, C
 CODEX_MODEL_PRESETS = (*DEFAULT_CODEX_MODELS, CODEX_LEGACY_SOL_MODEL, CODEX_LEGACY_ASTRA_MODEL)
 CODEX_SOL_MODELS = (CODEX_SOL_MODEL, CODEX_LEGACY_SOL_MODEL)
 CODEX_ASTRA_MODELS = (CODEX_ASTRA_MODEL, CODEX_LEGACY_ASTRA_MODEL)
+_CODEX_MODEL_FAMILY = re.compile(r"gpt-\d+(?:\.\d+)*-(sol|astra|terra|luna)\Z")
 
 
 class CodexModelPreferenceError(ValueError):
@@ -52,6 +54,11 @@ def _read_models(path: Path) -> tuple[str, ...]:
 
 def enabled_codex_models() -> tuple[str, ...]:
     return _read_models(_settings_path())
+
+
+def codex_model_family(model: str) -> str:
+    match = _CODEX_MODEL_FAMILY.fullmatch(model)
+    return match[1] if match else ""
 
 
 def codex_model_order(*, preferred: str = CODEX_SOL_MODEL, enabled: tuple[str, ...] | None = None) -> tuple[str, ...]:

@@ -9,6 +9,7 @@ from typing import Callable
 
 from ..config import AgentConfig, RoutingConfig
 from ..document_index import PlanningSourceIndex
+from ..model_selection import CodexModelUpgrade
 from ..models import EffortMode, PlanningMode, ProfileSource, ResolvedEffortPolicy, RunState, WorkTask
 from ..planner import read_planning_source_documents, read_repository_instruction_documents
 from .assignment import assign_plan_agents
@@ -36,6 +37,7 @@ def validated_planning_plan(
     greenfield_bootstrap: bool = False,
     greenfield_initial: bool = False,
     greenfield_feature: bool = False,
+    codex_upgrade: CodexModelUpgrade | None = None,
 ) -> Plan:
     plan = parse_structured_plan(output, require_korean_questions=True)
     read_repository_instruction_documents(repo, plan.instruction_paths)
@@ -69,6 +71,7 @@ def validated_planning_plan(
             additional_models=additional_models(),
             effort_mode=effort_mode(),
             preserved_profile_ids=frozenset(manual_profiles),
+            codex_upgrade=codex_upgrade,
         )
     return plan
 

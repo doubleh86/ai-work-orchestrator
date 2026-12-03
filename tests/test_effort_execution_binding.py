@@ -12,6 +12,7 @@ from itertools import product
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+from ai_orchestrator.codex_model_preferences import CODEX_ASTRA_MODEL
 from ai_orchestrator.config import AgentConfig, Config, ExecutionConfig, PlanningConfig, ProjectConfig, RoutingConfig
 from ai_orchestrator.models import (
     EffortMode, IntegrationControl, IntegrationStatus, ProfileSource, RunExecutionAction, RunExecutionControl,
@@ -108,7 +109,10 @@ class EffortExecutionBindingTest(unittest.TestCase):
             self.assertIsNone(after.pending_execution_mode)
 
     def test_pending_manual_profile_preserves_the_bound_snapshot_and_next_mode_reservation(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch("ai_orchestrator.codex_model_preferences.application_config_root", return_value=Path(directory) / "model-prefs"),
+        ):
             root = Path(directory)
             pipeline = self._selected_pipeline(root)
             state = pipeline.store.load("run-policy")
@@ -130,7 +134,7 @@ class EffortExecutionBindingTest(unittest.TestCase):
                 remote = self._pipeline(root)
                 target = current.tasks[-1]
                 remote.update_task_execution_profile(
-                    current.id, target.id, agent_id="worker", model="gpt-6.2-sol", reasoning_effort="high",
+                    current.id, target.id, agent_id="worker", model=CODEX_ASTRA_MODEL, reasoning_effort="high",
                     expected_profile=task_execution_profile_snapshot(target),
                 )
                 self.assertEqual(target.reasoning_effort, "medium")

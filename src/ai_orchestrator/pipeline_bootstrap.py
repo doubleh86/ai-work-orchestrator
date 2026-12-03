@@ -189,11 +189,13 @@ def build_pipeline_runtime(
         command=agent_command, resolve_executable=lambda value: provider_probes.resolve_executable(value),
     )
 
+    codex_upgrade = getattr(resources.codex_sdk, "automatic_model_upgrade", None)
     planning_policy = PlanningPolicyScope(
         context=resources.planning_effort,
         records=PlanningPolicyRecords(policy_path, load_policy, prepare_policy, finish_policy),
         default_agent_id=lambda: resources.config.planning.agent_id,
         available_agent=availability.require,
+        codex_upgrade=codex_upgrade,
     )
     lookup = RunLookup(lambda run_id: resources.store.load(run_id), lambda run_id: resources.store.state_path(run_id))
     plan_files = PlanFiles(lambda run_id: resources.store.run_dir(run_id))
@@ -294,6 +296,7 @@ def build_pipeline_runtime(
             default_planning_agent_id=resources.config.planning.agent_id, review_required=resources.config.routing.review_required,
             reviewer_compatible=availability.reviewer_compatible,
             is_selectable=availability.is_selectable, is_available=lambda agent, action: availability.is_available(agent, action),
+            codex_upgrade=codex_upgrade,
         )
 
     effort_previews = EffortPreviewQueries(lambda run_id: resources.store.load(run_id), load_policy, effort_preview_builder)

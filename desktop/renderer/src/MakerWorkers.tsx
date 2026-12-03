@@ -14,7 +14,8 @@ export function MakerWorkers({ active }: { active: boolean }) {
   const changed = useCallback(async () => { setNotice("작업 AI 연결 확인 완료"); }, []);
   return <div className="maker-content maker-settings" hidden={!active}>
     <div className="maker-page-heading"><div><p className="maker-eyebrow">제작을 맡길 AI</p><h1>작업 AI</h1>
-      <p>여러 AI를 함께 연결하고 태스크마다 다른 모델을 사용할 수 있습니다.</p></div><AccountUsageControl /></div>
+      <p>여러 AI를 함께 연결하고 태스크마다 다른 모델을 사용할 수 있습니다.</p></div></div>
+    <AccountUsageControl active={active} />
     <p role="status" className="maker-worker-hint">{notice || "작업 AI를 연결하세요"} · 모델은 태스크 상세에서, 기획·제어는 ‘새 채팅’에서 진행하세요.</p>
     <div className="maker-provider-grid">
       <section className="maker-panel"><h2>Codex</h2><CodexWorker active={active} onChanged={changed} />

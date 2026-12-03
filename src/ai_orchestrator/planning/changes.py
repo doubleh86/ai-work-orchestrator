@@ -9,6 +9,7 @@ from typing import Callable, Protocol, Sequence
 
 from ..config import AgentConfig, RoutingConfig
 from ..errors import PipelineError
+from ..model_selection import CodexModelUpgrade
 from ..models import (
     EffortMode, PlanningApplyRequest, PlanningApplyStatus, ProfileSource, ReviewStatus,
     RunState, RunStep, Stage, TaskAction, TaskStatus, WorkTask,
@@ -38,6 +39,7 @@ class PlanDraftValidator:
     shared_workspace: Callable[[RunState], bool]
     available_agent: Callable[[str, str], AgentConfig]
     reviewer_compatible: DraftReviewerCompatibility
+    codex_upgrade: CodexModelUpgrade | None = None
 
     def validate(
         self, state: RunState, task_drafts: list[dict[str, object]], *, initial_effort_mode: EffortMode | None = None,
@@ -81,9 +83,10 @@ class PlanDraftValidator:
                 selected = (task.provider_id, task.model, task.reasoning_effort)
                 unchanged = previous is not None and selected == (previous.provider_id, previous.model, previous.reasoning_effort)
                 preserve = unchanged and previous.profile_source in {ProfileSource.MANUAL, ProfileSource.LEGACY}
-                if preserve:
+                same_saved_model = previous is not None and selected[:2] == (previous.provider_id, previous.model)
+                if preserve or same_saved_model:
                     preserved_profile_ids.add(task.id)
-                elif unchanged and task.provider_id == "codex" and previous.profile_source == ProfileSource.MODE:
+                if unchanged and task.provider_id == "codex" and previous.profile_source == ProfileSource.MODE:
                     # An existing automatic profile is a result, not a new recommendation.
                     task.model = ""
                     task.reasoning_effort = previous.effort_baseline_reasoning or ""
@@ -100,6 +103,7 @@ class PlanDraftValidator:
                 effort_mode=initial_effort_mode or self.selected_mode(state.id),
                 sequential=self.shared_workspace(state),
                 preserved_profile_ids=frozenset(preserved_profile_ids),
+                codex_upgrade=self.codex_upgrade,
             )
             drafts = {str(draft.get("id", "")).strip(): draft for draft in task_drafts}
             for task in plan.tasks:
