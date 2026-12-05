@@ -19,7 +19,7 @@ import pytest
 from ai_orchestrator.config import Config, ExecutionConfig, ProjectConfig
 from ai_orchestrator.execution_control import ExecutionStopped
 from ai_orchestrator.git import run_command
-from ai_orchestrator.models import ExecutionControlRecord, RunState, RunStep, Stage, TaskAction, TaskStatus, WorkTask
+from ai_orchestrator.models import ExecutionControlRecord, RunState, RunStep, Stage, TaskAction, TaskStatus, UserCheck, WorkTask
 from ai_orchestrator.pipeline import Pipeline, PipelineError
 
 
@@ -34,6 +34,41 @@ def pipeline_at(root: Path) -> Pipeline:
             agents=(),
         )
     )
+
+
+@pytest.mark.parametrize("boundary", ["no_commands", "user_check", "stopped"])
+def test_group_execution_does_not_start_verification_at_a_handoff(tmp_path: Path, boundary: str) -> None:
+    pipeline = pipeline_at(tmp_path)
+    state = RunState(
+        id="run-1", spec_path="plan.md", spec_digest="abc", repo_path=str(pipeline.repo), main_branch="main",
+        stage=Stage.EXECUTING, plan_revision=1, plan_approved_revision=1,
+        tasks=[WorkTask("work", "Implement", ["general"], status=TaskStatus.COMPLETED)],
+    )
+    if boundary == "user_check":
+        state.user_check_plan = [UserCheck("windows", "Windows 확인", "실행 파일을 여세요.", ("앱이 열림",), required_for_integration=True)]
+    if boundary != "no_commands":
+        state.tasks[0].verify_commands = [[sys.executable, "-c", "pass"]]
+    pipeline.store.save(state)
+
+    def complete_tasks(*args, **kwargs) -> RunState:
+        if boundary == "stopped":
+            control = pipeline.store.load_execution_control(state.id)
+            assert control is not None
+            operation = pipeline.request_stop(state.id, request_id=str(uuid.uuid4()), execution_id=control.execution_id, scope=control.scope)
+            assert operation.phase == "stopping"
+        state.transition(Stage.READY_TO_MERGE, "tasks completed")
+        pipeline.store.save(state)
+        return state
+
+    with (
+        patch.object(pipeline._common_runtime.execution.flow, "execute", side_effect=complete_tasks),
+        patch.object(pipeline._common_runtime.execution.control, "verification_repair_workflow") as verify,
+    ):
+        result = pipeline.execute(state.id, verify_after_execution=True)
+
+    verify.assert_not_called()
+    assert result.stage == Stage.READY_TO_MERGE
+    assert result.tasks[0].status == TaskStatus.COMPLETED
 
 
 def test_stop_request_targets_one_active_parallel_task(tmp_path: Path) -> None:

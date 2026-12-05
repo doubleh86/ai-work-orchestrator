@@ -94,6 +94,13 @@ class ExecutionControlService:
         with self.session(run_id, scope, finish=self.finish_session) as record:
             yield record
 
+    def finished_without_stop(self, owned: ExecutionControlRecord) -> bool:
+        current = self.records.load_control(owned.run_id)
+        return (
+            current is not None and current.execution_id == owned.execution_id
+            and current.phase == "finished" and not current.stop_request_id
+        )
+
     def finish_session(self, owned: ExecutionControlRecord, *, failed: bool) -> None:
         with self.records.control_lock(owned.run_id):
             current = self.records.load_control(owned.run_id)

@@ -721,18 +721,27 @@ class Pipeline:
         model_overrides: dict[str, str] | None = None,
         reasoning_effort_overrides: dict[str, str] | None = None,
         expected_revision: int | None = None,
+        verify_after_execution: bool = False,
     ) -> RunState:
-        return self._common_runtime.execution.execution_commands.execute(
+        execution = self._common_runtime.execution
+        return execution.execution_commands.execute(
             run_id,
             manual=manual,
             agent_overrides=agent_overrides,
             model_overrides=model_overrides,
             reasoning_effort_overrides=reasoning_effort_overrides,
             expected_revision=expected_revision,
+            after_execution=execution.control.verify_completed_execution_locked if verify_after_execution and not manual else None,
         )
 
-    def resume(self, run_id: str, *, manual: bool = False, expected_revision: int | None = None) -> RunState:
-        return self._common_runtime.execution.execution_commands.resume(run_id, manual=manual, expected_revision=expected_revision)
+    def resume(
+        self, run_id: str, *, manual: bool = False, expected_revision: int | None = None, verify_after_execution: bool = False,
+    ) -> RunState:
+        execution = self._common_runtime.execution
+        return execution.execution_commands.resume(
+            run_id, manual=manual, expected_revision=expected_revision,
+            after_execution=execution.control.verify_completed_execution_locked if verify_after_execution and not manual else None,
+        )
 
     def approve_task_scope(self, run_id: str, task_id: str, *, request_id: str, review_id: str,
                            approved: bool) -> dict[str, object]:

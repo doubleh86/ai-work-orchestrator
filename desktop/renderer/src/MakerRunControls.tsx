@@ -75,11 +75,14 @@ export function MakerRunControls({ projectName, run, onUpdated, onDeleted }: {
     });
   }
   async function stop() {
-    if (stopPending.current || !run.execution_control?.can_stop || !run.execution_control.execution_id) return;
+    const control = run.execution_control;
+    if (stopPending.current || !control?.can_stop || !control.execution_id) return;
     stopPending.current = true; setStopping(true); setError("");
     try {
-      await window.orchestrator.request("runs.requestStop", { ...params, executionId: run.execution_control.execution_id,
-        requestId: crypto.randomUUID(), scope: run.active_step === "verify" ? "verification" : "group" });
+      const receipt = await window.orchestrator.request<{ status: string; error?: string }>("runs.requestStop", {
+        ...params, executionId: control.execution_id, requestId: crypto.randomUUID(), scope: control.stop_scope,
+      });
+      if (receipt.status === "failed") throw Error(receipt.error || "중지할 작업이 바뀌었습니다. 다시 확인해 주세요.");
       if (alive.current) setNotice("중지를 요청했습니다. 종료를 확인하고 있어요.");
     } catch (cause) { if (alive.current) setError(errorText(cause)); }
     finally { stopPending.current = false; if (alive.current) { setStopping(false); void refresh(); } }
@@ -150,7 +153,7 @@ export function MakerRunControls({ projectName, run, onUpdated, onDeleted }: {
         operationsCheckedAt={snapshot?.checkedAt} onUpdated={() => void refresh()} onVerify={() => void apply("verify")} verifyDisabled={Boolean(busy)} /> : null}
     </div></details>
     {startRun ? <WorkDialog title="제작을 시작할까요?" className="maker-dialog" onClose={() => setStartRun(undefined)}>
-      <p>관제에서 정한 설정으로 {startRun.tasks.length}개 작업을 진행합니다.</p>
+      <p>관제에서 정한 설정으로 {startRun.tasks.length}개 작업을 진행하고, 설정된 결과 검사도 이어서 실행합니다.</p>
       <details><summary>배정된 작업 AI 보기</summary><ul>{[...new Set(startRun.tasks.map(task => `${task.provider_id || task.agent_id} · ${task.model || "기본 모델"}`))]
         .map(profile => <li key={profile}>{profile}</li>)}</ul></details>
       <button className="maker-button maker-button--primary" disabled={Boolean(busy) || lockBlocking} onClick={() => {

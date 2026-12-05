@@ -41,6 +41,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import ANY, Mock, call, patch
 
+from ai_orchestrator.application import OrchestratorApplication
 from ai_orchestrator.config import AgentConfig, Config, ExecutionConfig, PlanningConfig, ProjectConfig, RoutingConfig
 from ai_orchestrator.code_style import CodeStyleSnapshot, ProjectCodeStylePreference, inspect_project_code_style, inspect_task_code_style
 from ai_orchestrator.codex_sdk import CodexSdkAccountStatus, CodexSdkError, CodexSdkExecutionProfile, CodexSdkProgress
@@ -106,6 +107,7 @@ from ai_orchestrator.pipeline import (
 from ai_orchestrator.document_index import PLANNING_INDEX_TIMEOUT_SECONDS, load_planning_source_index
 from ai_orchestrator.execution_control import ExecutionStopped
 from ai_orchestrator.planner import Plan, PlanningError
+from ai_orchestrator.registry import ProjectRegistry
 from ai_orchestrator.store import StateStore
 
 
@@ -9209,6 +9211,50 @@ else:
             self.assertFalse((repo / "first.txt").exists())
             self.assertFalse((repo / "second.txt").exists())
             self.assertFalse(pipeline._common_runtime.execution.workspace.verification_worktree_path(state.id).exists())
+
+    def test_desktop_group_execution_automatically_verifies_the_combined_result(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            repo = self._repository(root)
+            spec = root / "plan.md"
+            spec.write_text("## 작업\n\n- [general] Create result\n", encoding="utf-8")
+            worker = "import sys; from pathlib import Path; sys.stdin.read(); Path('result.txt').write_text('done', encoding='utf-8')"
+            verify = ("python" if os.name == "nt" else "python3", "-c", "from pathlib import Path; assert Path('result.txt').read_text() == 'done'")
+            pipeline = Pipeline(Config(
+                path=root / "orchestrator.toml", project=ProjectConfig(repo=repo),
+                execution=ExecutionConfig(auto_commit=True, verify_commands=(verify,)),
+                agents=(AgentConfig("worker", ("general",), (sys.executable, "-c", worker), 1, provider_id="local"),),
+            ))
+            approved = pipeline.confirm_plan(pipeline.start(spec).id)
+            original_main = pipeline.git.head(repo)
+            application = OrchestratorApplication(ProjectRegistry(root / "projects.json"))
+
+            with patch.object(application, "_pipeline", return_value=pipeline):
+                try:
+                    result = application.execute("sample", approved.id, expected_revision=approved.plan_revision)
+                except PipelineError:
+                    log = pipeline.store.run_dir(approved.id) / "logs" / "verify.log"
+                    if log.is_file():
+                        self.fail(log.read_text(encoding="utf-8"))
+                    raise
+
+            self.assertEqual(result.stage, Stage.VERIFIED)
+            self.assertEqual(result.tasks[0].status, TaskStatus.COMPLETED)
+            self.assertEqual(result.verification_attempts[-1].passed_commands, [list(verify)])
+            self.assertEqual(pipeline.git.head(repo), original_main)
+            self.assertFalse(Path(repo, "result.txt").exists())
+
+            task_commit = result.tasks[0].completed_commit
+            result.fail_step(RunStep.VERIFY, "previous verification interrupted")
+            pipeline.store.save(result)
+            with patch.object(application, "_pipeline", return_value=pipeline):
+                resumed = application.resume("sample", approved.id, expected_revision=approved.plan_revision)
+
+            self.assertEqual(resumed.stage, Stage.VERIFIED)
+            self.assertEqual(resumed.tasks[0].completed_commit, task_commit)
+            self.assertEqual(len(resumed.verification_attempts), 2)
+            self.assertEqual(resumed.verification_attempts[-1].passed_commands, [list(verify)])
+            self.assertEqual(pipeline.git.head(repo), original_main)
 
     def test_integration_verification_uses_latest_main_and_applies_exact_commit(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

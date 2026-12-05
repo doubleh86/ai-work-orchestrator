@@ -534,17 +534,35 @@ test('a long-running execution does not block status checks or a stop with the c
   view.calls.at(-1).resolve(run); await tick();
   const execution = view.calls.at(-1); assert.equal(execution.method, 'runs.execute');
   const active = { ...run, stage: 'executing', active_step: 'agent_execution', execution_control: {
-    ...run.execution_control, situation: 'running', action: 'none', lock_state: 'active', execution_id: 'current-execution', can_stop: true, stop_phase: 'running',
+    ...run.execution_control, situation: 'running', action: 'none', lock_state: 'active', execution_id: 'current-execution', can_stop: true,
+    stop_phase: 'running', stop_scope: 'task',
   } };
   tree = view.render({ run: active });
   assert.equal(nodes(tree).some(node => node.type?.name === 'WorkDialog'), false);
   assert.notEqual(button(tree, '상태 확인').props.disabled, true);
   assert.equal(button(tree, '제작 중지').props.disabled, false);
   button(tree, '제작 중지').props.onClick(); const stop = view.calls.at(-1);
-  assert.equal(stop.method, 'runs.requestStop'); assert.equal(stop.params.executionId, 'current-execution'); assert.equal(stop.params.scope, 'group');
+  assert.equal(stop.method, 'runs.requestStop'); assert.equal(stop.params.executionId, 'current-execution'); assert.equal(stop.params.scope, 'task');
   tree = view.render(); assert.equal(button(tree, '제작 중지').props.disabled, true);
   stop.resolve({}); await tick(); tree = view.render(); assert.match(text(tree), /종료를 확인/);
   execution.resolve(active); await tick(); view.unmount();
+});
+
+test('the stop request follows the verification owner and shows a rejected stop', async () => {
+  const run = runFixture();
+  const verifying = { ...run, stage: 'ready_to_merge', execution_control: {
+    ...run.execution_control, situation: 'running', action: 'none', lock_state: 'active', execution_id: 'verification-execution',
+    can_stop: true, stop_phase: 'running', stop_scope: 'verification',
+  } };
+  const view = controlView(verifying); let tree = view.render(); await tick();
+  button(tree, '제작 중지').props.onClick();
+  const stop = view.calls.at(-1);
+  assert.equal(stop.params.executionId, 'verification-execution');
+  assert.equal(stop.params.scope, 'verification');
+  stop.resolve({ status: 'failed', error: '중지할 실행이 바뀌었습니다.' });
+  await tick(); tree = view.render();
+  assert.match(text(tree), /중지할 실행이 바뀌었습니다/);
+  view.unmount();
 });
 
 test('archive uses the reviewed fingerprint and cancellation does not update the run', async () => {

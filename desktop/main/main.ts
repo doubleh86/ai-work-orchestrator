@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
 
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, MenuItemConstructorOptions, Notification, safeStorage, shell } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, MenuItemConstructorOptions, Notification, powerSaveBlocker, safeStorage, shell } from "electron";
 
 import {
   ApprovedRpcMethod,
@@ -190,7 +190,7 @@ app.whenReady().then(() => {
   notificationCenter.start();
   ipcMain.handle(
     "orchestrator:request",
-    (_event, method: unknown, params: unknown) => {
+    async (_event, method: unknown, params: unknown) => {
       if (typeof method !== "string" || !isRpcMethod(method)) {
         throw new Error("Unsupported desktop request");
       }
@@ -199,7 +199,13 @@ app.whenReady().then(() => {
         throw new Error("Desktop request params must be an object");
       }
       if (method === "runs.controlChat") return chatControls.start((params ?? {}) as RpcParams);
-      return planningRequests.request(method, (params ?? {}) as RpcParams);
+      const keepAwake = method === "runs.execute" || method === "runs.resume" || method === "runs.verify" || method === "runs.verifyAndRepair";
+      const blocker = keepAwake ? powerSaveBlocker.start("prevent-app-suspension") : undefined;
+      try {
+        return await planningRequests.request(method, (params ?? {}) as RpcParams);
+      } finally {
+        if (blocker !== undefined) powerSaveBlocker.stop(blocker);
+      }
     },
   );
   ipcMain.handle("orchestrator:nvidia-credential-status", () => nvidiaCredentials.status());

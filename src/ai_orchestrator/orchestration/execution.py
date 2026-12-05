@@ -76,22 +76,29 @@ class ExecutionCommands:
         model_overrides: dict[str, str] | None = None,
         reasoning_effort_overrides: dict[str, str] | None = None,
         expected_revision: int | None = None,
+        after_execution: Callable[[RunState], RunState] | None = None,
     ) -> RunState:
         with self.records.lock(run_id, "execute"):
-            with self.control.owned_session(run_id, "task"):
+            with self.control.owned_session(run_id, "task") as owned:
                 state = self.lookup.at(run_id, {Stage.PLANNED, Stage.EXECUTING, Stage.FAILED})
                 if expected_revision is not None and state.plan_revision != expected_revision:
                     raise PipelineError("실행하려던 계획이 변경됐습니다. 최신 계획을 다시 확인해 주세요.")
-                return self.flow.execute(
+                result = self.flow.execute(
                     state,
                     manual=manual,
                     agent_overrides=agent_overrides,
                     model_overrides=model_overrides,
                     reasoning_effort_overrides=reasoning_effort_overrides,
                 )
+            if after_execution is not None and result.stage == Stage.READY_TO_MERGE and self.control.finished_without_stop(owned):
+                return after_execution(result)
+            return result
 
 
-    def resume(self, run_id: str, *, manual: bool = False, expected_revision: int | None = None) -> RunState:
+    def resume(
+        self, run_id: str, *, manual: bool = False, expected_revision: int | None = None,
+        after_execution: Callable[[RunState], RunState] | None = None,
+    ) -> RunState:
         with self.records.lock(run_id, "resume"):
             state = self.records.load(run_id)
             if expected_revision is not None and state.plan_revision != expected_revision:
@@ -100,8 +107,11 @@ class ExecutionCommands:
                 state.stage == Stage.FAILED and state.failed_step is None
             ):
                 raise PipelineError(f"run {run_id} at '{state.stage.value}' has no resumable failure")
-            with self.control.owned_session(run_id, "task"):
-                return self.flow.resume(run_id, manual=manual)
+            with self.control.owned_session(run_id, "task") as owned:
+                result = self.flow.resume(run_id, manual=manual)
+            if after_execution is not None and result.stage == Stage.READY_TO_MERGE and self.control.finished_without_stop(owned):
+                return after_execution(result)
+            return result
 
 
     def approve_task_scope(self, run_id: str, task_id: str, *, request_id: str, review_id: str,

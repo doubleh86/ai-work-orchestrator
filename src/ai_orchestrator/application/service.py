@@ -623,13 +623,14 @@ class OrchestratorApplication:
         self._ensure_desktop_execution_profiles(pipeline, run_id, agent_overrides or {})
         return pipeline.execute(
             run_id, agent_overrides=agent_overrides, model_overrides=model_overrides, reasoning_effort_overrides=reasoning_effort_overrides,
+            verify_after_execution=True,
             **({"expected_revision": expected_revision} if expected_revision is not None else {}),
         )
 
     def resume(self, project_name: str, run_id: str, *, expected_revision: int | None = None) -> object:
         pipeline = self._pipeline(project_name)
         self._ensure_desktop_execution_profiles(pipeline, run_id, {})
-        return pipeline.resume(run_id, **({"expected_revision": expected_revision} if expected_revision is not None else {}))
+        return pipeline.resume(run_id, expected_revision=expected_revision, verify_after_execution=True)
 
     def request_stop(
         self,

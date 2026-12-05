@@ -345,6 +345,7 @@ def build_server(operations: McpOperations) -> Server:
         ) -> dict[str, Any]:
             """On an explicit user request, queue execution, resume or verification and return promptly.
 
+            Execute and resume continue through configured final verification and bounded repair when the work is ready.
             Read get_run first. Use its plan revision and a UUID. Report the receipt and end the response.
             The desktop UI handles progress, completion and alerts. Do not autonomously poll or wait for completion.
             Read status only on user request or to prepare a requested action; do not disconnect the MCP server to end a response.

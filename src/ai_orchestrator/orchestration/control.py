@@ -724,6 +724,17 @@ class RunControlCommands:
         )
 
 
+    def verify_completed_execution_locked(self, state: RunState) -> RunState:
+        """Continue under the run lock already held by the group execution."""
+        if not state.plan_is_approved or state.integration_user_checks_pending():
+            return state
+        commands, _ = self.verification.integration_verification_command_selection(state)
+        if not commands:
+            return state
+        with self.control.owned_session(state.id, "verification"):
+            return self.verification_repair_workflow().run(state.id, str(uuid.uuid4()), "")
+
+
     def verify_and_repair(self, run_id: str, *, request_id: str, chat_message: str = "", parent_request_id: str = "",
                            max_repairs: int | None = None) -> RunState:
         chat_message = chat_message.strip()
