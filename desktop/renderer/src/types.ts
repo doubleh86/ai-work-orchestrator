@@ -552,7 +552,7 @@ export interface EffortModePreview {
   can_apply: boolean;
 }
 
-export type UserCheckOutcome = "passed" | "failed" | "deferred";
+export type UserCheckOutcome = "passed" | "failed" | "deferred" | "skipped";
 
 export interface PlannedUserCheck {
   check_id: string;

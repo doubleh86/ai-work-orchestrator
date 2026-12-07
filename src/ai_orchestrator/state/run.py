@@ -281,7 +281,8 @@ class RunState:
 
     def unresolved_user_checks(self) -> list[UserCheck]:
         return [check for check in self.user_check_plan
-                if (result := self.current_user_check_result(check)) is None or result.outcome != UserCheckOutcome.PASSED]
+                if (result := self.current_user_check_result(check)) is None
+                or result.outcome not in {UserCheckOutcome.PASSED, UserCheckOutcome.SKIPPED}]
 
     def integration_user_checks_pending(self) -> bool:
         return any(check.required_for_integration for check in self.unresolved_user_checks())

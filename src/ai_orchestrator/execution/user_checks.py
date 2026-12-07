@@ -34,6 +34,8 @@ class UserCheckRecorder:
             return False
         if current and current.outcome == UserCheckOutcome.PASSED:
             raise PipelineError("이 기준 커밋의 사용자 확인은 이미 통과로 확정됐습니다.")
+        if current and current.outcome == UserCheckOutcome.SKIPPED:
+            raise PipelineError("이 기준 커밋의 사용자 확인은 이미 건너뛰었습니다.")
         if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", reference):
             raise PipelineError("사용자 확인의 기준 커밋이 올바르지 않습니다.")
         self.inspect_commit(reference)

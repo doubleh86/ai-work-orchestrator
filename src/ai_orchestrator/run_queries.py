@@ -111,7 +111,7 @@ def run_execution_control(
             and not state.active_execution_request_id and waiting_for_user_checks()):
         return RunExecutionControl(
             situation=RunExecutionSituation.WAITING_USER_CHECK, action=RunExecutionAction.NONE,
-            reason="다음 작업이나 통합에 필요한 사용자 확인을 기록해 주세요.", **details,
+            reason="다음 단계로 가려면 직접 확인 항목을 완료하거나 건너뛰세요.", **details,
         )
     branch_sensitive_failure = state.stage == Stage.FAILED and state.failed_step in {
         RunStep.AGENT_EXECUTION, RunStep.MANUAL_COMPLETION, RunStep.VERIFY, RunStep.PUSH, RunStep.MERGE,

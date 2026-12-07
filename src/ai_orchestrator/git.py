@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-from .git_contracts import GitError as GitError, LOCAL_GIT_TIMEOUT_SECONDS as LOCAL_GIT_TIMEOUT_SECONDS
+from .git_contracts import GitError as GitError, GitPreCommitRejected, LOCAL_GIT_TIMEOUT_SECONDS as LOCAL_GIT_TIMEOUT_SECONDS
 
 import locale
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -558,10 +559,34 @@ def run_command(
         except OSError as exc:
             raise _command_start_error(command, exc) from exc
     if check and result.returncode != 0:
-        rendered = " ".join(command)
-        diagnostic = result.stdout + (f"\n{result.stderr}" if result.stderr else "")
-        raise GitError(f"command failed ({result.returncode}): {rendered}\n{diagnostic}")
+        raise GitError(_command_failure_message(command, result))
     return result
+
+
+def _command_failure_message(command: Sequence[str], result: subprocess.CompletedProcess[str]) -> str:
+    rendered = " ".join(command)
+    diagnostic = result.stdout + (f"\n{result.stderr}" if result.stderr else "")
+    return f"command failed ({result.returncode}): {rendered}\n{diagnostic}"
+
+
+def _pre_commit_rejected(trace: Path) -> bool:
+    try:
+        with trace.open(encoding="utf-8") as stream:
+            version = json.loads(next(stream, "{}"))
+            if not isinstance(version, dict) or version.get("event") != "version" or not version.get("sid"):
+                return False
+            children: set[int] = set()
+            for line in stream:
+                event = json.loads(line)
+                if not isinstance(event, dict) or event.get("sid") != version["sid"] or not isinstance(event.get("child_id"), int):
+                    continue
+                if event.get("event") == "child_start" and event.get("hook_name") == "pre-commit":
+                    children.add(event["child_id"])
+                if event.get("event") == "child_exit" and event["child_id"] in children and event.get("code") == 1:
+                    return True
+    except (OSError, ValueError):
+        return False
+    return False
 
 
 def _run_non_interactive_command(
@@ -1917,12 +1942,29 @@ class GitWorkspace:
             paths.update(path for path in result.stdout.split("\0") if path)
         return sorted(paths)
 
-    def commit_all(self, worktree: Path, message: str, *, non_interactive: bool = False, timeout_seconds: float | None = None) -> None:
+    def commit_all(
+        self, worktree: Path, message: str, *, non_interactive: bool = False, timeout_seconds: float | None = None,
+        detect_pre_commit_rejection: bool = False,
+    ) -> None:
         status = run_command(["git", "status", "--porcelain"], worktree, non_interactive=non_interactive, timeout_seconds=timeout_seconds)
         if not status.stdout.strip():
             return
         run_command(["git", "add", "--all"], worktree, non_interactive=non_interactive, timeout_seconds=timeout_seconds)
-        run_command(["git", "commit", "-m", message], worktree, non_interactive=non_interactive, timeout_seconds=timeout_seconds)
+        command = ["git", "commit", "-m", message]
+        if not detect_pre_commit_rejection:
+            run_command(command, worktree, non_interactive=non_interactive, timeout_seconds=timeout_seconds)
+            return
+        with tempfile.TemporaryDirectory(prefix="orchestrator-git-commit-") as directory:
+            trace = Path(directory) / "trace.jsonl"
+            result = run_command(
+                command, worktree, check=False, non_interactive=non_interactive, timeout_seconds=timeout_seconds,
+                environment_overrides={"GIT_TRACE2_EVENT": str(trace), "GIT_TRACE2_CONFIG_PARAMS": "", "GIT_TRACE2_ENV_VARS": ""},
+            )
+            if result.returncode:
+                diagnostic = _command_failure_message(command, result)
+                if result.stdout.strip() and _pre_commit_rejected(trace):
+                    raise GitPreCommitRejected(diagnostic)
+                raise GitError(diagnostic)
 
     def branch_has_changes(self, branch: str, *, non_interactive: bool = False, timeout_seconds: float | None = None) -> bool:
         result = run_command(

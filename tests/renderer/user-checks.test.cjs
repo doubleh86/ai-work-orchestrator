@@ -26,10 +26,31 @@ test('planned checks show their reference and affected work, with results only a
   const render = (state) => renderToStaticMarkup(UserChecks({ run: state, busy: false, onRecord: async () => {} }));
   assert.doesNotMatch(render(run), /확인 결과 기록/);
   const approved = { ...run, plan_approved_revision: 2 };
+  assert.equal(render({ ...approved, planned_user_checks: [] }), '');
   const markup = render(approved);
   assert.match(markup, /설정 작업 결과.*abcdef012345/);
-  assert.match(markup, /통과 후 진행 · 후속 작업, 통합 검증/);
+  assert.match(markup, /확인하거나 건너뛴 뒤 진행 · 후속 작업, 통합 검증/);
   assert.match(markup, /화면이 멈춤/);
-  assert.match(markup, /실패 기록.*보류 기록.*통과 기록/);
+  assert.match(markup, /실패 기록.*보류 기록.*통과 기록.*확인 건너뛰기/);
+  const skipButton = markup.match(/<button[^>]*>확인 건너뛰기<\/button>/)?.[0];
+  assert.ok(skipButton);
+  assert.doesNotMatch(skipButton, /\bdisabled\b/);
+  assert.match(markup, /<button[^>]*\bdisabled\b[^>]*>통과 기록<\/button>/);
   assert.doesNotMatch(render({ ...approved, planned_user_checks: [{ ...check, status: 'passed' }] }), /확인 결과 기록/);
+
+  const skipped = render({ ...approved, planned_user_checks: [{ ...check, status: 'skipped', note: '' }] });
+  assert.match(skipped, /<details class="user-check-history"><summary>사용자 확인 기록 \(1\)<\/summary>/);
+  assert.match(skipped, />건너뜀</);
+  assert.doesNotMatch(skipped, /id="user-checks-title"|확인 결과 기록|확인 건너뛰기/);
+
+  const mixed = render({ ...approved, planned_user_checks: [
+    { ...check, check_id: 'saved', title: '확인한 결과', status: 'passed' },
+    { ...check, check_id: 'skipped', title: '건너뛴 결과', status: 'skipped' },
+    { ...check, title: '새 버전 확인', status: 'waiting', reference_commit: '000000abcdef', note: '' },
+  ] });
+  const historyStart = mixed.indexOf('<details class="user-check-history">');
+  assert.ok(historyStart > 0);
+  assert.match(mixed.slice(0, historyStart), /새 버전 확인.*000000abcdef/);
+  assert.doesNotMatch(mixed.slice(0, historyStart), /확인한 결과|건너뛴 결과/);
+  assert.match(mixed.slice(historyStart), /사용자 확인 기록 \(2\).*확인한 결과.*건너뛴 결과/);
 });

@@ -9,11 +9,12 @@ from typing import Callable, ContextManager, Mapping, Protocol
 
 from ..config import AgentConfig
 from ..errors import PipelineError
-from ..git_contracts import LOCAL_GIT_TIMEOUT_SECONDS
+from ..git_contracts import GitPreCommitRejected, LOCAL_GIT_TIMEOUT_SECONDS
 from ..models import RunState, TaskAction, WorkTask
 from ..task_scope_review import task_scope_report
 from .task_evidence import TaskStyleEvidence
 from .task_attempts import TaskVerificationInvocation
+from .task_prompts import render_pre_commit_correction_prompt
 
 from typing import TYPE_CHECKING
 
@@ -61,6 +62,27 @@ class TaskActionRunner:
         self, state: RunState, task: WorkTask, prompt: str, log_path: Path, commit_message: str, action: TaskAction,
         *, implementation_action_start: int | None = None,
     ) -> None:
+        try:
+            self._execute_once(state, task, prompt, log_path, commit_message, action, implementation_action_start=implementation_action_start)
+        except GitPreCommitRejected as exc:
+            self.stop_check(state, task)()
+            first_attempt = task.action_results[-1]
+            repair_log = log_path.with_name(f"{task.id}-pre-commit-{first_attempt.attempt_id}.log")
+            repair_prompt = render_pre_commit_correction_prompt(prompt, str(exc))
+            with self.state_lock:
+                if action == TaskAction.EXECUTE:
+                    task.log_path = str(repair_log)
+                state.add_event("task_repair", f"{task.id} pre-commit 검사 실패를 자동 수정합니다 · 1/1")
+                self.save_state(state)
+            self._execute_once(
+                state, task, repair_prompt, repair_log, commit_message, action,
+                implementation_action_start=implementation_action_start, repair_head=first_attempt.result_commit,
+            )
+
+    def _execute_once(
+        self, state: RunState, task: WorkTask, prompt: str, log_path: Path, commit_message: str, action: TaskAction,
+        *, implementation_action_start: int | None, repair_head: str | None = None,
+    ) -> None:
         with self.action_context(state, task, action):
             worktree = Path(task.worktree)
             execution_prompt = self.prepare_prompt(prompt, task)
@@ -69,6 +91,10 @@ class TaskActionRunner:
             check_stopped = self.stop_check(state, task)
             check_stopped()
             action_result.baseline_commit = before
+            if repair_head is not None:
+                if before != repair_head:
+                    raise PipelineError("pre-commit 검사가 실패한 뒤 작업공간 HEAD가 변경됐습니다.")
+                self.validate_scope(task, state)
             self.save_progress(state)
             action_result.worker_response = self.invoke(state, task, self.agents[task.agent_id], execution_prompt, log_path, action)
             check_stopped()
@@ -77,6 +103,8 @@ class TaskActionRunner:
             )
             self.refresh_style(state, task, action_result)
             action_result.result_commit = self.git.head(worktree, non_interactive=True, timeout_seconds=LOCAL_GIT_TIMEOUT_SECONDS)
+            if repair_head is not None and action_result.result_commit != repair_head:
+                raise PipelineError("pre-commit 검사 자동 수정 중 작업 AI가 HEAD를 변경했습니다.")
             self.validate_scope(task, state)
             check_stopped()
             try:
@@ -87,7 +115,10 @@ class TaskActionRunner:
             if review is not None:
                 raise PipelineError(review.error(self.scope_digest(task)))
             if self.auto_commit:
-                self.git.commit_all(worktree, commit_message, non_interactive=True, timeout_seconds=LOCAL_GIT_TIMEOUT_SECONDS)
+                self.git.commit_all(
+                    worktree, commit_message, non_interactive=True, timeout_seconds=LOCAL_GIT_TIMEOUT_SECONDS,
+                    detect_pre_commit_rejection=repair_head is None,
+                )
             check_stopped()
             self.validate_scope(task, state)
             after = self.git.head(worktree, non_interactive=True, timeout_seconds=LOCAL_GIT_TIMEOUT_SECONDS)

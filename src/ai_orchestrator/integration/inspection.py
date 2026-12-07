@@ -48,7 +48,8 @@ class IntegrationInspector:
             return IntegrationControl(IntegrationStatus.NOT_READY, "Task 실행이 아직 완료되지 않았습니다.", "tasks_incomplete", False, False, **common)
         if state.integration_user_checks_pending():
             return IntegrationControl(
-                IntegrationStatus.NOT_READY, "통합에 필요한 사용자 확인이 남았습니다.", "user_checks_pending", False, False, **common,
+                IntegrationStatus.NOT_READY, "결과 검사를 하려면 직접 확인 항목을 완료하거나 건너뛰세요.",
+                "user_checks_pending", False, False, **common,
             )
         pending_main_push = self.main_push_recovery_source(state) if remote_configured else None
         policy = state.production_policy

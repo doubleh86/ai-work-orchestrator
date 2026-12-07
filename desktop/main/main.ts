@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
 
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, MenuItemConstructorOptions, Notification, powerSaveBlocker, safeStorage, shell } from "electron";
+import { app, BrowserWindow, clipboard, dialog, type Event as ElectronEvent, ipcMain, Menu, MenuItemConstructorOptions, Notification, powerSaveBlocker, safeStorage, shell } from "electron";
 
 import {
   ApprovedRpcMethod,
@@ -111,7 +111,24 @@ function registerCodexConnection(allowPlanning: boolean): Promise<CodexMcpRegist
   });
 }
 
-app.whenReady().then(() => {
+function startDesktopApp(): void {
+  if (!app.requestSingleInstanceLock()) {
+    app.quit();
+    return;
+  }
+
+  const ready = app.whenReady().then(initializeDesktop);
+  app.on("second-instance", () => { void ready.then(showMainWindow); });
+  app.on("before-quit", () => desktopTray?.beginQuit());
+  app.on("window-all-closed", () => {
+    if (process.platform !== "darwin" && !desktopTray?.isAvailable()) {
+      app.quit();
+    }
+  });
+  app.on("will-quit", stopDesktopBackend);
+}
+
+function initializeDesktop(): void {
   if (process.platform === "win32" && packagedBackend) {
     execFile(packagedBackend, ["mcp-stage"], { cwd: dirname(packagedBackend), timeout: 45_000, windowsHide: true }, (error) => {
       if (error) console.warn("Could not prepare the bundled Codex runtime", error.code);
@@ -416,21 +433,13 @@ app.whenReady().then(() => {
   }
   createWindow();
   app.on("activate", showMainWindow);
-});
-
-app.on("before-quit", () => desktopTray?.beginQuit());
-
-app.on("window-all-closed", () => {
-  if (process.platform !== "darwin" && !desktopTray?.isAvailable()) {
-    app.quit();
-  }
-});
+}
 
 let backendStoppedForQuit = false;
 let backendStoppingForQuit = false;
 
 // Stop the backend only after every window has accepted closing its drafts.
-app.on("will-quit", (event) => {
+function stopDesktopBackend(event: ElectronEvent): void {
   if (backendStoppedForQuit) return;
   event.preventDefault();
   if (backendStoppingForQuit) return;
@@ -470,7 +479,7 @@ app.on("will-quit", (event) => {
     desktopTray?.destroy();
     app.quit();
   });
-});
+}
 
 function requireNotificationCenter(): WorkNotificationCenter {
   if (!notificationCenter) throw new Error("Notification center is unavailable");
@@ -690,3 +699,5 @@ function pathSelectionTitle(kind: PathSelectionKind): string {
   if (kind === "claude") return "Claude Code 실행 파일 선택";
   return "기획문서 디렉터리 선택";
 }
+
+startDesktopApp();

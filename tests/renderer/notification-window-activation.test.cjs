@@ -18,10 +18,10 @@ execFileSync(process.execPath, [resolve(dirname(packagePath), require(packagePat
 const mainPath = join(output, 'main/main.js');
 const mainRequire = createRequire(mainPath);
 
-async function host({ trayUnavailable = false, stopBackend = () => Promise.resolve(), platform = 'win32' } = {}) {
+async function host({ trayUnavailable = false, stopBackend = () => Promise.resolve(), platform = 'win32', primaryInstance = true } = {}) {
   const windows = [], notifications = [], handlers = new Map(), deferred = [], requests = [], trays = [], errors = [];
   const shutdown = { backend: 0, notifications: 0 };
-  let focused, notificationHost;
+  let focused, notificationHost, backendStarts = 0;
   class Window extends EventEmitter {
     constructor(options) {
       super(); this.options = options; this.calls = []; this.minimized = false; this.destroyed = false; this.visible = false;
@@ -57,7 +57,9 @@ async function host({ trayUnavailable = false, stopBackend = () => Promise.resol
   }
   const dock = { visible: true, calls: [], isVisible() { return this.visible; }, hide() { this.calls.push('hide'); this.visible = false; },
     show() { this.calls.push('show'); this.visible = true; return Promise.resolve(); } };
-  const app = Object.assign(new EventEmitter(), { quitCount: 0, dock, whenReady: () => Promise.resolve(), getPath: () => output,
+  const app = Object.assign(new EventEmitter(), { quitCount: 0, whenReadyCount: 0, dock, getPath: () => output,
+    requestSingleInstanceLock: () => primaryInstance,
+    whenReady() { this.whenReadyCount++; return Promise.resolve(); },
     quit() { this.quitCount++; this.emit('before-quit'); } });
   const dialog = { choice: 0, showMessageBoxSync() { return this.choice; }, showErrorBox(...args) { errors.push(args); } };
   const electron = { app, BrowserWindow: Window, Notification: OsNotification, Tray,
@@ -65,7 +67,7 @@ async function host({ trayUnavailable = false, stopBackend = () => Promise.resol
     ipcMain: { handle: (name, fn) => handlers.set(name, fn), removeHandler: name => handlers.delete(name) },
     Menu: { setApplicationMenu() {}, buildFromTemplate: template => template }, clipboard: {}, shell: {}, dialog };
   const bridge = { bundledBackendExecutable() {}, PythonBridge: class {
-    setNvidiaApiKey() {} setClaudeApiKey() {} start() {} request(...args) { requests.push(args); return Promise.resolve(); }
+    setNvidiaApiKey() {} setClaudeApiKey() {} start() { backendStarts++; } request(...args) { requests.push(args); return Promise.resolve(); }
     stop() { shutdown.backend++; return stopBackend(); }
   } };
   const center = { WorkNotificationCenter: class {
@@ -85,12 +87,45 @@ async function host({ trayUnavailable = false, stopBackend = () => Promise.resol
       : name === './codexAuth' ? { CodexAuthController: class { clear() {} } } : mainRequire(name) });
   await Promise.resolve();
   return { windows, notifications, handlers, deferred, requests, Window, app, dock, trays, dialog, errors, shutdown,
-    get notificationHost() { return notificationHost; }, setFocused(value) { focused = value; } };
+    backendStarts, get notificationHost() { return notificationHost; }, setFocused(value) { focused = value; } };
 }
 const item = id => ({ event_id: id, project_name: 'project', run_id: id, target_kind: 'task', target_id: `task-${id}` });
 function cancellableEvent() {
   return { prevented: false, preventDefault() { this.prevented = true; } };
 }
+
+test('duplicate desktop process exits before starting the desktop or its backend', async () => {
+  const h = await host({ primaryInstance: false });
+  assert.equal(h.app.quitCount, 1);
+  assert.equal(h.app.whenReadyCount, 0);
+  assert.equal(h.app.listenerCount('will-quit'), 0);
+  assert.equal(h.backendStarts, 0);
+  assert.equal(h.windows.length, 0);
+  assert.equal(h.trays.length, 0);
+  assert.equal(h.handlers.size, 0);
+});
+
+test('launching again shows the existing tray-hidden or minimized window', async () => {
+  const h = await host(), w = h.windows[0];
+  w.visible = true;
+  w.emit('close', cancellableEvent());
+  assert.equal(w.visible, false);
+
+  h.app.emit('second-instance');
+  await Promise.resolve();
+  assert.equal(w.visible, true);
+  assert.deepEqual(w.calls, ['hide', 'show', 'moveTop', 'focus']);
+
+  w.calls = [];
+  w.minimized = true;
+  h.app.emit('second-instance');
+  await Promise.resolve();
+  assert.equal(w.minimized, false);
+  assert.deepEqual(w.calls, ['restore', 'show', 'moveTop', 'focus']);
+  assert.equal(h.windows.length, 1);
+  assert.equal(h.backendStarts, 1);
+  assert.equal(h.app.quitCount, 0);
+});
 
 test('window close hides without stopping work, and tray actions reopen the same window', async () => {
   const h = await host(), w = h.windows[0], tray = h.trays[0];

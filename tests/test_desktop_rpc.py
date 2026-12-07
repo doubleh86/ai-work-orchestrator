@@ -357,12 +357,16 @@ def test_record_user_check_rpc_binds_outcome_to_revision_and_commit() -> None:
     params = {"projectName": "sample", "runId": "run-1", "checkId": "browser", "outcome": "deferred", "note": "환경 대기",
               "expectedCommit": "observed-head", "expectedRevision": 2}
     rpc.dispatch(method, params)
-    for invalid in ({"checkId": ""}, {"outcome": ""}, {"expectedCommit": ""}, {"expectedRevision": True}):
+    rpc.dispatch(method, {key: value for key, value in params.items() if key != "note"} | {"outcome": "skipped"})
+    for invalid in ({"checkId": ""}, {"outcome": ""}, {"expectedCommit": ""}, {"expectedRevision": True}, {"note": ""}):
         with pytest.raises(RpcError, match=next(iter(invalid))):
             rpc.dispatch(method, params | invalid)
     assert application.calls == [
         ("record_user_check", "sample", "run-1", "browser", {
             "outcome": "deferred", "note": "환경 대기", "expected_commit": "observed-head", "expected_revision": 2,
+        }),
+        ("record_user_check", "sample", "run-1", "browser", {
+            "outcome": "skipped", "note": "", "expected_commit": "observed-head", "expected_revision": 2,
         }),
     ]
 

@@ -145,6 +145,8 @@ dd { margin: 0; overflow-wrap: anywhere; }
   .account-usage__reset dl > div { grid-template-columns: minmax(0, 1fr); gap: 2px; }
 }
 .user-checks { display: grid; gap: 16px; }
+.user-check-history > summary { cursor: pointer; width: fit-content; }
+.user-check-history[open] > summary { margin-bottom: var(--space-3); }
 .user-check-card { border: 1px solid #e5e7f0; border-radius: 10px; padding: 18px; display: grid; gap: 12px; }
 .user-check-card header { display: flex; justify-content: space-between; align-items: start; gap: 16px; }
 .user-check-card h4 { margin: 0; }

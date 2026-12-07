@@ -237,13 +237,15 @@ class ExecutionCommands:
     def record_user_check(
         self, run_id: str, check_id: str, *, expected_revision: int, expected_commit: str, outcome: str, note: str,
     ) -> RunState:
-        note = note.strip()
-        if not note or len(note) > 1800:
-            raise PipelineError("확인 결과 메모를 1~1800자로 입력해 주세요.")
         try:
             selected = UserCheckOutcome(outcome)
         except ValueError as exc:
-            raise PipelineError("사용자 확인 결과는 통과, 실패, 보류 중에서 선택해 주세요.") from exc
+            raise PipelineError("사용자 확인 결과는 통과, 실패, 보류, 건너뛰기 중에서 선택해 주세요.") from exc
+        note = note.strip()
+        if len(note) > 1800:
+            raise PipelineError("확인 결과 메모는 1800자까지 입력할 수 있습니다.")
+        if not note and selected != UserCheckOutcome.SKIPPED:
+            raise PipelineError("확인 결과 메모를 입력해 주세요.")
         with self.records.lock(run_id, "record-user-check"):
             state = self.lookup.at(run_id, {Stage.PLANNED, Stage.EXECUTING, Stage.FAILED, Stage.READY_TO_MERGE, Stage.VERIFIED,
                                            Stage.WORK_BRANCH_PUSHED, Stage.MERGED, Stage.PUSHED, Stage.DEPLOYED})

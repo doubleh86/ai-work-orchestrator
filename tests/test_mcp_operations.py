@@ -359,9 +359,12 @@ def test_external_plan_submission_is_scoped_replayable_and_requires_app_approval
 
             server = build_server(McpOperations(application, allow_planning=True))
             async with create_connected_server_and_client_session(server) as client:
-                names = {item.name for item in (await client.list_tools()).tools}
+                tools = {item.name: item for item in (await client.list_tools()).tools}
+                names = tools.keys()
                 assert {"get_planning_context", "submit_plan", "list_attention"} <= names
                 assert not {"draft_tasks", "attach_planning_document", "repair_and_continue", "apply_local_main"} & names
+                assert "existing verification harness" in tools["submit_plan"].description
+                assert "Omit user_checks when automated verification covers the work." in tools["submit_plan"].description
                 context = await client.call_tool("get_planning_context", {"project_name": "example"})
                 assert not context.isError
                 base = context.structuredContent["base_commit"]

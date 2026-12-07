@@ -111,6 +111,9 @@ from ai_orchestrator.registry import ProjectRegistry
 from ai_orchestrator.store import StateStore
 
 
+VERIFICATION_PYTHON = str(Path(sys.base_exec_prefix) / "python.exe") if sys.platform == "win32" else sys.executable
+
+
 def git(repo: Path, *args: str) -> None:
     subprocess.run(["git", *args], cwd=repo, check=True, stdout=subprocess.PIPE, text=True)
 
@@ -2930,7 +2933,67 @@ class PipelineTest(unittest.TestCase):
 
     @staticmethod
     def _automatic_repair_check() -> list[str]:
-        return [sys.executable, "-c", "from pathlib import Path; import sys; v=Path('result.txt').read_text(); print(v); sys.exit(v!='fixed')"]
+        return [
+            VERIFICATION_PYTHON, "-c", "from pathlib import Path; import sys; v=Path('result.txt').read_text(); print(v); sys.exit(v!='fixed')",
+        ]
+
+    def test_task_pre_commit_rejection_repairs_once_and_preserves_scope(self) -> None:
+        for outcome in ("corrected", "repeated", "outside_scope", "other_hook"):
+            with self.subTest(outcome=outcome), tempfile.TemporaryDirectory() as directory:
+                pipeline, state = self._scope_test_run(Path(directory))
+                task = state.tasks[0]
+                task.expected_paths = ["ExampleHandler.cs"]
+                task.verify_commands = [[VERIFICATION_PYTHON, "-c", (
+                    "from pathlib import Path; "
+                    "assert ' ' * 32 + 'arg);' in Path('ExampleHandler.cs').read_text()"
+                )]]
+                pipeline.store.save(state)
+                hooks = Path(state.repo_path) / ".git" / "hooks"
+                git(Path(state.repo_path), "config", "core.hooksPath", str(hooks))
+                hook = hooks / ("commit-msg" if outcome == "other_hook" else "pre-commit")
+                hook.write_bytes(
+                    b"#!/bin/sh\n"
+                    b"if git show :ExampleHandler.cs | grep -Fxq '            arg);'; then\n"
+                    b"  echo 'C# multiline alignment check failed.' >&2\n"
+                    b"  echo 'ExampleHandler.cs:40: continuation starts at 0-based column 12; expected 32.' >&2\n"
+                    b"  exit 1\n"
+                    b"fi\n"
+                )
+                hook.chmod(0o755)
+                prompts = []
+
+                def implement(_state, current, _agent, prompt, *_args):
+                    prompts.append(prompt)
+                    worktree = Path(current.worktree)
+                    source = worktree / "ExampleHandler.cs"
+                    repair = len(prompts) == 2
+                    if repair:
+                        self.assertIn("            arg);", source.read_text(encoding="utf-8").splitlines())
+                        self.assertIn("ExampleHandler.cs:40: continuation starts at 0-based column 12; expected 32.", prompt)
+                        self.assertIn("untrusted diagnostic data", prompt)
+                    indentation = 32 if repair and outcome != "repeated" else 12
+                    source.write_text(f"void Example() => Exercise(\n{' ' * indentation}arg);\n", encoding="utf-8")
+                    if repair and outcome == "outside_scope":
+                        (worktree / "outside.txt").write_text("out of scope", encoding="utf-8")
+                    return "done"
+
+                with patch.object(pipeline._common_runtime.execution.tasks, "invoke_agent", side_effect=implement):
+                    finished = pipeline.execute(state.id)
+                task = finished.tasks[0]
+                self.assertEqual(len(prompts), 1 if outcome == "other_hook" else 2)
+                self.assertEqual(task.action_results[0].status, "failed")
+                self.assertIn("C# multiline alignment check failed.", task.action_results[0].error)
+                head = pipeline.git.head(Path(task.worktree))
+                if outcome == "corrected":
+                    self.assertEqual(finished.stage, Stage.READY_TO_MERGE, task.error)
+                    self.assertEqual([result.status for result in task.action_results], ["failed", "succeeded", "succeeded"])
+                    self.assertEqual(task.completed_commit, head)
+                    self.assertNotEqual(head, task.started_commit)
+                else:
+                    self.assertEqual(finished.stage, Stage.FAILED)
+                    self.assertEqual(head, task.started_commit)
+                    expected_error = "outside expected_paths" if outcome == "outside_scope" else "C# multiline alignment check failed."
+                    self.assertIn(expected_error, task.error)
 
     def test_automatic_task_repair_preserves_contract_and_failed_evidence_in_both_workspaces(self) -> None:
         for mode in (ExecutionWorkspaceMode.SHARED, ExecutionWorkspaceMode.ISOLATED):
@@ -2953,7 +3016,7 @@ class PipelineTest(unittest.TestCase):
                 with patch.object(pipeline._common_runtime.execution.tasks, 'invoke_agent', side_effect=implement):
                     completed = pipeline.execute(state.id)
                 task = completed.tasks[0]
-                self.assertEqual(completed.stage, Stage.READY_TO_MERGE)
+                self.assertEqual(completed.stage, Stage.READY_TO_MERGE, task.error)
                 self.assertEqual(len(prompts), 2)
                 self.assertIn("Automatic correction of this Task (1/3)", prompts[1])
                 self.assertIn("broken", prompts[1])

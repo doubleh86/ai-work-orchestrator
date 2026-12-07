@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from ..application import OrchestratorApplication
 from ..application.errors import ApplicationError as RpcError
+from ..models import UserCheckOutcome
 from .contracts import RequestScope, RpcRequest, RpcRoute
 from .parameters import (
     optional_string,
@@ -92,9 +93,11 @@ def handle_execution(application: OrchestratorApplication, request: RpcRequest) 
             expected_commit=required_string(values, "expectedCommit"), expected_revision=required_integer(values, "expectedRevision"),
         )
     if method == "runs.recordUserCheck":
+        outcome = required_string(values, "outcome")
         return application.record_user_check(
-            project_name, run_id, required_string(values, "checkId"), outcome=required_string(values, "outcome"),
-            note=required_string(values, "note"), expected_commit=required_string(values, "expectedCommit"),
+            project_name, run_id, required_string(values, "checkId"), outcome=outcome,
+            note=optional_string(values, "note") if outcome == UserCheckOutcome.SKIPPED else required_string(values, "note"),
+            expected_commit=required_string(values, "expectedCommit"),
             expected_revision=required_integer(values, "expectedRevision"),
         )
     if method == "tasks.handoffToAi":

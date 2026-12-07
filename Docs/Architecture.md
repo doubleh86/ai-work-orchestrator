@@ -493,6 +493,7 @@ renderer ──typed preload API──> Electron main
   저장한다. 기획 모델 호출 없이 작성한 초안도 기존 앱의 계획 revision 승인과 실행 경계를 거친다.
 - 계획의 사용자 확인은 기준 Task 결과나 계획 기준 커밋에 연결한다. `planning.validation`이 Task와 확인의
   의존성을 검증하고, `Pipeline`이 확인 결과를 기록하며 대기할 Task와 통합 가능 여부를 결정한다.
+  사용자가 건너뛰면 기준 커밋에 `skipped`를 기록해 확인 대기를 해제한다. 자동 검증과 반영 승인은 각 단계에서 처리한다.
   데스크톱은 확인 결과를 기록하고 MCP는 기준 커밋과 확인 상태를 조회한다.
 - registry 명령은 프로젝트 설정이 선택되기 전에 `registry` 공개 API를 호출한다.
 - 작업 AI의 외부 MCP는 `worker_mcp`의 stdio·Streamable HTTP 연결 정의를 사용한다.

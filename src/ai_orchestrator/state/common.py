@@ -252,3 +252,4 @@ class UserCheckOutcome(StrEnum):
     PASSED = "passed"
     FAILED = "failed"
     DEFERRED = "deferred"
+    SKIPPED = "skipped"

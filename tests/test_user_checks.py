@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import subprocess
 import sys
 import uuid
 from pathlib import Path
@@ -8,12 +9,19 @@ from unittest.mock import patch
 import pytest
 
 from ai_orchestrator.config import AgentConfig, Config, ExecutionConfig, ProjectConfig
+from ai_orchestrator.execution.verification_sandbox import VerificationSandbox
 from ai_orchestrator.models import RunExecutionSituation, Stage, TaskStatus, UserCheck
 from ai_orchestrator.pipeline import Pipeline, PipelineError
 from test_pipeline import git
 
 
-def test_user_checks_gate_only_their_dependents_and_integration(tmp_path: Path) -> None:
+@pytest.mark.parametrize(("final_outcome", "final_note", "final_error"), [
+    ("passed", "검증 완료", "통과로 확정"),
+    ("skipped", "", "이미 건너뛰었습니다"),
+])
+def test_user_checks_gate_only_their_dependents_and_integration(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, final_outcome: str, final_note: str, final_error: str,
+) -> None:
     repo = tmp_path / "repo"
     (repo / "src").mkdir(parents=True)
     (repo / "src" / "app.py").write_text("value = 1\n", encoding="utf-8")
@@ -28,13 +36,22 @@ def test_user_checks_gate_only_their_dependents_and_integration(tmp_path: Path) 
         agents=(AgentConfig("general", ("general",), (sys.executable, "-c", "pass"), 1),),
     ))
     base = pipeline.git.head(repo)
+    fixture_command = [sys.executable, "-c", "pass"]
+    verification_calls: list[Path] = []
+
+    def verify_fixture(_sandbox, command, cwd, *, timeout_seconds, **_options):
+        assert list(command) == fixture_command and cwd.resolve().is_relative_to(repo.resolve())
+        verification_calls.append(cwd)
+        return subprocess.run(command, cwd=cwd, timeout=timeout_seconds, capture_output=True, encoding="utf-8", check=False)
+
+    monkeypatch.setattr(VerificationSandbox, "execute", verify_fixture)
 
     def draft(task_id: str, dependencies: list[str]) -> dict[str, object]:
         return {
             "id": task_id, "title": task_id, "description": f"Implement {task_id}", "capabilities": ["general"],
             "depends_on": dependencies, "acceptance_criteria": [f"{task_id} is implemented"],
             "expected_paths": [f"src/{task_id}.txt"], "forbidden_paths": [],
-            "verify_commands": [[sys.executable, "-c", "pass"]], "risk_level": "low",
+            "verify_commands": [fixture_command], "risk_level": "low",
         }
 
     tasks = [draft("prepare", []), draft("dependent", []), draft("later", ["dependent"]), draft("independent", [])]
@@ -98,15 +115,15 @@ def test_user_checks_gate_only_their_dependents_and_integration(tmp_path: Path) 
         independent = next(task.completed_commit for task in paused.tasks if task.id == "independent")
         assert anchor != independent
         with pytest.raises(PipelineError, match="기준 커밋"):
-            record("workflow", independent, "passed", "다른 작업 결과")
+            record("workflow", independent, final_outcome, final_note)
         record("workflow", anchor, "failed", "재현됨")
         record("workflow", anchor, "deferred", "테스트 환경 대기")
         assert pipeline.resume(plan.id).stage == Stage.EXECUTING
         assert invoked == ["prepare", "independent"]
-        record("workflow", anchor, "passed", "검증 완료")
-        replay = record("workflow", anchor, "passed", "검증 완료")
+        record("workflow", anchor, final_outcome, final_note)
+        replay = record("workflow", anchor, final_outcome, final_note)
         assert len(replay.user_check_results["workflow"]) == 3
-        with pytest.raises(PipelineError, match="통과로 확정"):
+        with pytest.raises(PipelineError, match=final_error):
             record("workflow", anchor, "failed", "확정된 커밋 재기록")
         assert pipeline.status_with_controls(plan.id)[1].action == "resume"
         finished = pipeline.resume(plan.id)
@@ -118,8 +135,13 @@ def test_user_checks_gate_only_their_dependents_and_integration(tmp_path: Path) 
             pipeline.verify(plan.id)
 
     reference = next(task.completed_commit for task in finished.tasks if task.id == "later")
-    assert record("acceptance", reference, "passed", "통합 확인 완료").stage == Stage.READY_TO_MERGE
+    assert record("acceptance", reference, final_outcome, final_note).stage == Stage.READY_TO_MERGE
+    previous_calls = len(verification_calls)
     assert pipeline.verify(plan.id).stage == Stage.VERIFIED
+    assert len(verification_calls) > previous_calls
     saved = pipeline.status(plan.id)
     assert saved.user_check_plan == list(checks)
-    assert [item["status"] for item in pipeline.planned_user_checks(saved)] == ["passed", "passed", "waiting"]
+    assert [item["status"] for item in pipeline.planned_user_checks(saved)] == [final_outcome, final_outcome, "waiting"]
+    assert [item["check_id"] for item in pipeline.user_checks(saved)] == ["optional"]
+    next(task for task in saved.tasks if task.id == "later").completed_commit = independent
+    assert saved.integration_user_checks_pending()

@@ -206,7 +206,10 @@ def build_server(operations: McpOperations) -> Server:
             If get_planning_context includes reported_problem_workflow and an existing feature behaves unexpectedly,
             use that procedure once its symptom and a safe check are clear. Use submit_plan for focused
             diagnosis when evidence is missing and record what is still unconfirmed.
-            Define hands-on user verification separately in user_checks. Name the result task
+            Use the project's existing verification harness in Task verify_commands when it covers
+            the requirement in an approved environment, including automatable API checks.
+            Add user_checks only for a remaining action, judgment, or access that requires the user.
+            Omit user_checks when automated verification covers the work. Name the result task
             with after_task_id (omit it for the base commit), the dependent tasks with blocks_task_ids,
             and set required_for_integration only when integration needs the user's result.
             Use a UUID and reuse it for an identical retry. Return the run ID and review status.
